@@ -43,12 +43,15 @@ final class AppModel {
     private(set) var messages: [Message] = []
     private(set) var summary = MailboxSummary()
     var errorMessage: String?
+    var isSyncing = false
+    var syncError: String?
 
     let database: AppDatabase
     let syncEngine: SyncEngine
     let tokenStore: any TokenStore
     private var messageTask: Task<Void, Never>?
     private var summaryTask: Task<Void, Never>?
+    var autoSyncTask: Task<Void, Never>?
 
     init() {
         do {
@@ -63,6 +66,7 @@ final class AppModel {
         tokenStore = KeychainTokenStore(service: AppConfig.bundleId + ".oauth")
         restartMessageStream()
         restartSummaryStream()
+        startSyncing()
     }
 
     var selectedMessage: Message? {
@@ -74,7 +78,8 @@ final class AppModel {
     var listSubtitle: String {
         let scope = accountId.flatMap { id in summary.accounts.first { $0.id == id }?.email } ?? "All accounts"
         let unread = messages.filter { !$0.isRead }.count
-        return "\(scope) · \(messages.count) messages" + (unread > 0 ? ", \(unread) unread" : "")
+        let counts = "\(scope) · \(messages.count) messages" + (unread > 0 ? ", \(unread) unread" : "")
+        return syncError == nil ? counts : counts + " · Sync failed"
     }
 
     func account(for message: Message) -> Account? {
@@ -82,7 +87,7 @@ final class AppModel {
     }
 
     func syncAll() {
-        Task { await syncEngine.syncAll() }
+        Task { await runSync() }
     }
 
     func removeAccount(_ account: Account) {
