@@ -163,7 +163,27 @@ public struct GmailProvider: MailProvider {
             let text = Self.decode(decoded, charset: part.charset)
             if isHTML { body.html = text } else { body.text = text }
         }
+        if let html = body.html, InlineImages.references(in: html) {
+            body.html = InlineImages.embed(try await inlineImages(in: payload, remoteId: remoteId), in: html)
+        }
         return body
+    }
+
+    /// Image parts with a Content-ID, for `cid:` references in the HTML.
+    func inlineImages(in payload: GmailFullMessage.Part, remoteId: String) async throws -> [InlineImages.Image] {
+        var images: [InlineImages.Image] = []
+        for part in payload.leaves() {
+            guard let mimeType = part.mimeType?.lowercased(), mimeType.hasPrefix("image/"),
+                  let contentId = part.header("Content-ID") else { continue }
+            var data = part.body?.data
+            if data == nil, let attachmentId = part.body?.attachmentId {
+                let attachment: GmailFullMessage.Body = try await client.get(Self.url("messages/\(remoteId)/attachments/\(attachmentId)"))
+                data = attachment.data
+            }
+            guard let decoded = data.flatMap(Self.base64URLDecode), decoded.count <= InlineImages.maxBytes else { continue }
+            images.append(InlineImages.Image(contentId: contentId, mimeType: mimeType, data: decoded))
+        }
+        return images
     }
 
     static func base64URLDecode(_ string: String) -> Data? {
@@ -288,10 +308,18 @@ struct GmailFullMessage: Decodable {
             return [self]
         }
 
+        /// Every part without children, in document order.
+        func leaves() -> [Part] {
+            parts.map { $0.flatMap { $0.leaves() } } ?? [self]
+        }
+
+        func header(_ name: String) -> String? {
+            headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
+        }
+
         /// The `charset` parameter of Content-Type, e.g. `windows-1250`.
         var charset: String? {
-            guard let contentType = headers?.first(where: { $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame })?.value
-            else { return nil }
+            guard let contentType = header("Content-Type") else { return nil }
             for parameter in contentType.split(separator: ";").dropFirst() {
                 let pair = parameter.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 if pair.count == 2, pair[0].lowercased() == "charset" {

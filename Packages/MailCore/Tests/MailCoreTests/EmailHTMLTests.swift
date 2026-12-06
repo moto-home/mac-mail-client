@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MailCore
 
@@ -29,5 +30,13 @@ import Testing
         #expect(has(#"<td style="background: url('http://x/y.png')">"#))
         #expect(has(#"<link rel="stylesheet" href="https://x/s.css">"#))
         #expect(!has(#"<a href="https://example.com">link</a><img src="cid:logo">"#))
+    }
+}
+
+@Suite struct InlineImagesTests {
+    @Test func cidReferencesBecomeDataURLs() {
+        let html = #"<img src="cid:logo@x"><img src="CID:other">"#
+        let out = InlineImages.embed([InlineImages.Image(contentId: "<logo@x>", mimeType: "image/png", data: Data([1, 2, 3]))], in: html)
+        #expect(out == #"<img src="data:image/png;base64,AQID"><img src="CID:other">"#)
     }
 }

@@ -133,4 +133,13 @@ import Testing
         let move = try jsonBody(request)
         #expect(move == ["destinationId": "deleteditems"] as NSDictionary)
     }
+
+    @Test func inlinePicturesAreEmbedded() async throws {
+        http.on("/messages/m1", #"{"body":{"contentType":"html","content":"<img src=\"cid:logo@x\">"}}"#)
+        http.on("/messages/m1/attachments", #"{"value":[{"id":"A1","isInline":true,"contentType":"image/png","size":3},{"id":"A2","isInline":false,"size":3}]}"#)
+        http.on("/messages/m1/attachments/A1", #"{"contentId":"logo@x","contentType":"image/png","contentBytes":"AQID"}"#)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.html == #"<img src="data:image/png;base64,AQID">"#)
+        #expect(!http.requests.contains { $0.url?.path.hasSuffix("/attachments/A2") == true })
+    }
 }

@@ -180,4 +180,17 @@ func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
         http.on("/messages/m2/trash", status: 403, "{}")
         await #expect(throws: HTTPStatusError.self) { try await provider.perform(.trash, remoteIds: ["m2"]) }
     }
+
+    @Test func inlinePicturesAreEmbedded() async throws {
+        let html = Self.b64url(#"<img src="cid:logo@x">"#)
+        http.on("/messages/m1", query: "format=full", """
+        {"id":"m1","payload":{"mimeType":"multipart/related","parts":[
+          {"mimeType":"text/html","body":{"data":"\(html)"}},
+          {"mimeType":"image/png","filename":"logo.png","headers":[{"name":"Content-ID","value":"<logo@x>"}],"body":{"attachmentId":"IMG"}}
+        ]}}
+        """)
+        http.on("/messages/m1/attachments/IMG", #"{"data":"AQID"}"#)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.html == #"<img src="data:image/png;base64,AQID">"#)
+    }
 }
