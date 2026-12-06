@@ -180,10 +180,25 @@ public struct GmailProvider: MailProvider {
             let text = Self.decode(decoded, charset: part.charset)
             if isHTML { body.html = text } else { body.text = text }
         }
-        if let html = body.html, InlineImages.references(in: html) {
+        let html = body.html ?? ""
+        body.attachments = payload.leaves().compactMap { part in
+            guard let filename = part.filename, !filename.isEmpty, let id = part.body?.attachmentId else { return nil }
+            // Pictures shown inside the HTML are not listed as files.
+            if let contentId = part.header("Content-ID"),
+               html.range(of: "cid:" + InlineImages.normalize(contentId), options: .caseInsensitive) != nil { return nil }
+            return Attachment(id: id, filename: filename, mimeType: part.mimeType ?? "application/octet-stream",
+                              size: part.body?.size ?? 0)
+        }
+        if InlineImages.references(in: html) {
             body.html = InlineImages.embed(try await inlineImages(in: payload, remoteId: remoteId), in: html)
         }
         return body
+    }
+
+    public func fetchAttachment(remoteId: String, attachmentId: String) async throws -> Data {
+        let attachment: GmailFullMessage.Body = try await client.get(Self.url("messages/\(remoteId)/attachments/\(attachmentId)"))
+        guard let data = attachment.data.flatMap(Self.base64URLDecode) else { throw URLError(.cannotDecodeContentData) }
+        return data
     }
 
     /// Image parts with a Content-ID, for `cid:` references in the HTML.
@@ -309,7 +324,7 @@ struct GmailMessage: Decodable {
 
 /// `format=full` message: a MIME tree with base64url bodies.
 struct GmailFullMessage: Decodable {
-    struct Body: Decodable { let data: String?; let attachmentId: String? }
+    struct Body: Decodable { let data: String?; let attachmentId: String?; let size: Int? }
     struct Part: Decodable {
         let mimeType: String?
         let filename: String?

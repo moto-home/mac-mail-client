@@ -13,6 +13,7 @@ import Testing
         http.on("/mailFolders/inbox", #"{"id":"F-IN","displayName":"Inbox"}"#)
         http.on("/mailFolders/sentitems", #"{"id":"F-SENT","displayName":"Sent Items"}"#)
         // drafts, archive, deleteditems, junkemail answer 404 from FakeHTTP and are skipped.
+        http.on("/attachments", #"{"value":[]}"#)
     }
 
     func message(_ id: String, folder: String, subject: String = "Hi", read: Bool = false) -> String {
@@ -108,8 +109,9 @@ import Testing
         http.on("/messages/m1", #"{"body":{"contentType":"html","content":"<p>Salut</p>"}}"#)
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body == RemoteBody(html: "<p>Salut</p>"))
-        #expect(http.requests.last?.value(forHTTPHeaderField: "Prefer") == #"outlook.body-content-type="html""#)
-        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body,toRecipients,ccRecipients,internetMessageId")
+        let request = try #require(http.requests.first { $0.url?.path.hasSuffix("/messages/m1") == true })
+        #expect(request.value(forHTTPHeaderField: "Prefer") == #"outlook.body-content-type="html""#)
+        #expect(request.url?.query?.removingPercentEncoding == "$select=body,toRecipients,ccRecipients,internetMessageId")
     }
 
     @Test func plainTextBodyStaysText() async throws {
@@ -158,5 +160,14 @@ import Testing
         #expect(json["comment"] as? String == "Ok")
         let cc = (json["message"] as? NSDictionary)?["ccRecipients"] as? [NSDictionary]
         #expect(cc == [["emailAddress": ["address": "dan@x.ro"]]])
+    }
+
+    @Test func filesAreListedAndDownloadedRaw() async throws {
+        http.on("/messages/m1", #"{"body":{"contentType":"text","content":"See attached"}}"#)
+        http.on("/messages/m1/attachments", #"{"value":[{"id":"A1","name":"offer.pdf","isInline":false,"contentType":"application/pdf","size":1234},{"id":"A2","isInline":true}]}"#)
+        http.on("/messages/m1/attachments/A1/$value", "%PDF")
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.attachments == [Attachment(id: "A1", filename: "offer.pdf", mimeType: "application/pdf", size: 1234)])
+        #expect(try await provider.fetchAttachment(remoteId: "m1", attachmentId: "A1") == Data("%PDF".utf8))
     }
 }

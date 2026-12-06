@@ -13,6 +13,8 @@ public protocol MailProvider: Sendable {
     func perform(_ action: MessageAction, remoteIds: [String]) async throws
     /// Sends a new message, reply or forward from this account.
     func send(_ message: OutgoingMessage) async throws
+    /// The bytes of one attached file.
+    func fetchAttachment(remoteId: String, attachmentId: String) async throws -> Data
 }
 
 extension MailProvider {
@@ -105,7 +107,8 @@ public actor SyncEngine {
         guard let provider = providers[message.accountId] else { throw BodyError.noProvider }
         let remote = try await provider.fetchBody(remoteId: message.remoteId)
         let body = MessageBody(messageId: messageId, html: remote.html, text: remote.text, to: remote.to, cc: remote.cc,
-                               internetMessageId: remote.internetMessageId, referencesHeader: remote.referencesHeader)
+                               internetMessageId: remote.internetMessageId, referencesHeader: remote.referencesHeader,
+                               attachments: remote.attachments)
         try database.save(body)
         return body
     }
@@ -124,5 +127,12 @@ public actor SyncEngine {
     public func send(_ message: OutgoingMessage, accountId: String) async throws {
         guard let provider = providers[accountId] else { throw BodyError.noProvider }
         try await provider.send(message)
+    }
+
+    /// Downloads an attached file. Files are not kept in the database; the app caches what it opens.
+    public func attachment(_ attachment: Attachment, messageId: String) async throws -> Data {
+        guard let message = try database.message(id: messageId) else { throw BodyError.messageNotFound }
+        guard let provider = providers[message.accountId] else { throw BodyError.noProvider }
+        return try await provider.fetchAttachment(remoteId: message.remoteId, attachmentId: attachment.id)
     }
 }

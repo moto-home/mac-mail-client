@@ -107,9 +107,11 @@ public struct MessageBody: Codable, Sendable, Hashable, FetchableRecord, Persist
     /// The Message-ID and References headers, for threading replies.
     public var internetMessageId: String?
     public var referencesHeader: String?
+    /// Attached files, downloaded only when opened or saved.
+    public var attachments: [Attachment]
 
     public init(messageId: String, html: String?, text: String?, to: [String] = [], cc: [String] = [],
-                internetMessageId: String? = nil, referencesHeader: String? = nil) {
+                internetMessageId: String? = nil, referencesHeader: String? = nil, attachments: [Attachment] = []) {
         self.messageId = messageId
         self.html = html
         self.text = text
@@ -117,5 +119,21 @@ public struct MessageBody: Codable, Sendable, Hashable, FetchableRecord, Persist
         self.cc = cc
         self.internetMessageId = internetMessageId
         self.referencesHeader = referencesHeader
+        self.attachments = attachments
+    }
+}
+
+public struct Attachment: Codable, Sendable, Hashable, Identifiable {
+    /// The provider's id for the file within its message.
+    public var id: String
+    public var filename: String
+    public var mimeType: String
+    public var size: Int
+
+    public init(id: String, filename: String, mimeType: String, size: Int) {
+        self.id = id
+        self.filename = filename
+        self.mimeType = mimeType
+        self.size = size
     }
 }

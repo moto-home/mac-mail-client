@@ -60,15 +60,17 @@ public struct RemoteBody: Sendable, Hashable {
     public var cc: [String]
     public var internetMessageId: String?
     public var referencesHeader: String?
+    public var attachments: [Attachment]
 
     public init(html: String? = nil, text: String? = nil, to: [String] = [], cc: [String] = [],
-                internetMessageId: String? = nil, referencesHeader: String? = nil) {
+                internetMessageId: String? = nil, referencesHeader: String? = nil, attachments: [Attachment] = []) {
         self.html = html
         self.text = text
         self.to = to
         self.cc = cc
         self.internetMessageId = internetMessageId
         self.referencesHeader = referencesHeader
+        self.attachments = attachments
     }
 }
 

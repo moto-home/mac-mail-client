@@ -98,6 +98,13 @@ public struct AppDatabase: Sendable {
             // Stored bodies lack the headers replies need: download them again on next open.
             try db.execute(sql: "DELETE FROM messageBody")
         }
+        migrator.registerMigration("v5") { db in
+            try db.alter(table: "messageBody") { t in
+                t.add(column: "attachments", .text).notNull().defaults(to: "[]")
+            }
+            // Only messages with files need their attachment list.
+            try db.execute(sql: "DELETE FROM messageBody WHERE messageId IN (SELECT id FROM message WHERE hasAttachments = 1)")
+        }
         return migrator
     }
 }
