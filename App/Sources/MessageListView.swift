@@ -20,8 +20,14 @@ struct MessageListView: View {
         .navigationSubtitle(model.listSubtitle)
         .toolbar {
             ToolbarItem {
-                Button("Sync", systemImage: "arrow.clockwise") { model.syncAll() }
-                    .help("Sync all accounts")
+                if model.isSyncing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Sync", systemImage: model.syncError == nil ? "arrow.clockwise" : "exclamationmark.triangle") {
+                        model.syncAll()
+                    }
+                    .help(model.syncError ?? "Sync all accounts")
+                }
             }
         }
     }
