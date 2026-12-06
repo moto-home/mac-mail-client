@@ -35,11 +35,12 @@ public struct OAuthProvider: Sendable, Hashable {
         )
     }
 
-    /// Microsoft identity platform v2, work/school and personal accounts ("common").
-    public static func microsoft(clientId: String, bundleId: String) -> OAuthProvider {
+    /// Microsoft identity platform v2. `tenant` is "common" for multi-tenant apps, or a tenant domain/id
+    /// for an app registered as single-tenant (Entra refuses "common" for those: AADSTS50194).
+    public static func microsoft(clientId: String, bundleId: String, tenant: String = "common") -> OAuthProvider {
         OAuthProvider(
-            authorizeURL: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize")!,
-            tokenURL: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!,
+            authorizeURL: URL(string: "https://login.microsoftonline.com/\(tenant)/oauth2/v2.0/authorize")!,
+            tokenURL: URL(string: "https://login.microsoftonline.com/\(tenant)/oauth2/v2.0/token")!,
             clientId: clientId,
             redirectURI: "msauth.\(bundleId)://auth",
             scopes: ["openid", "email", "offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send"],
@@ -68,7 +69,9 @@ public struct OAuthProvider: Sendable, Hashable {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         if let error = value("error") {
-            throw OAuthError.authorizationDenied([error, value("error_description")].compactMap { $0 }.joined(separator: ": "))
+            // Error text arrives form-encoded, with "+" for spaces.
+            let text = [error, value("error_description")].compactMap { $0 }.joined(separator: ": ")
+            throw OAuthError.authorizationDenied(text.replacingOccurrences(of: "+", with: " "))
         }
         guard value("state") == expectedState else { throw OAuthError.stateMismatch }
         guard let code = value("code") else { throw OAuthError.missingCode }

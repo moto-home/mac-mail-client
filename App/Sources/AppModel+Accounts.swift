@@ -20,7 +20,7 @@ extension AppModel {
             return .google(clientId: id)
         case .microsoft365:
             guard let id = AppConfig.microsoftClientId else { throw SignInError.missingClientId(kind) }
-            return .microsoft(clientId: id, bundleId: AppConfig.bundleId)
+            return .microsoft(clientId: id, bundleId: AppConfig.bundleId, tenant: AppConfig.microsoftTenant)
         case .imap:
             preconditionFailure("IMAP accounts sign in with a password")
         }
