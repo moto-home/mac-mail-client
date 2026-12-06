@@ -28,6 +28,12 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
     }
 }
 
+/// The JSON object a request sent as its body.
+func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
+    let data = try #require(request?.httpBody)
+    return try #require(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+}
+
 @Suite struct GmailProviderTests {
     let http = FakeHTTP()
     var provider: GmailProvider { GmailProvider(client: AuthorizedJSONClient(http: http, token: { "token" })) }
@@ -156,9 +162,6 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
         #expect(body.text == nil)
     }
 
-    func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
-        try #require(JSONSerialization.jsonObject(with: try #require(request?.httpBody)) as? NSDictionary)
-    }
 
     @Test func labelActionsUseBatchModify() async throws {
         http.on("/messages/batchModify", "")

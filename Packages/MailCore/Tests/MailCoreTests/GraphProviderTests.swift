@@ -123,14 +123,14 @@ import Testing
         try await provider.perform(.setFlagged(true), remoteIds: ["m1"])
         var request = try #require(http.requests.last)
         #expect(request.httpMethod == "PATCH")
-        let flag = try #require(JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary)
+        let flag = try jsonBody(request)
         #expect(flag == ["flag": ["flagStatus": "flagged"]] as NSDictionary)
 
         try await provider.perform(.trash, remoteIds: ["m1"])
         request = try #require(http.requests.last)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path.hasSuffix("/messages/m1/move") == true)
-        let move = try #require(JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary)
+        let move = try jsonBody(request)
         #expect(move == ["destinationId": "deleteditems"] as NSDictionary)
     }
 }
