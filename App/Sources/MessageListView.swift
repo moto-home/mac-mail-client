@@ -11,6 +11,7 @@ struct MessageListView: View {
                 .tag(message.id)
         }
         .listStyle(.inset)
+        .onDeleteCommand { model.perform(.trash, on: model.selectedIds) }
         .overlay {
             if model.messages.isEmpty {
                 ContentUnavailableView(emptyTitle, systemImage: model.mailbox.systemImage, description: Text(emptyHint))
@@ -19,6 +20,19 @@ struct MessageListView: View {
         .navigationTitle(model.listTitle)
         .navigationSubtitle(model.listSubtitle)
         .toolbar {
+            ToolbarItemGroup {
+                Button("Archive", systemImage: "archivebox") { model.perform(.archive, on: model.selectedIds) }
+                    .help("Archive (⌃⌘A)")
+                Button("Trash", systemImage: "trash") { model.perform(.trash, on: model.selectedIds) }
+                    .help("Move to Trash (⌫)")
+                Button(model.selectedMessage?.isFlagged == true ? "Unflag" : "Flag",
+                       systemImage: model.selectedMessage?.isFlagged == true ? "flag.slash" : "flag") { model.toggleFlag() }
+                    .help("Flag (⇧⌘L)")
+                Button(model.selectedMessage?.isRead == false ? "Mark as Read" : "Mark as Unread",
+                       systemImage: model.selectedMessage?.isRead == false ? "envelope.open" : "envelope.badge") { model.toggleRead() }
+                    .help("Mark as Read or Unread (⇧⌘U)")
+            }
+            .disabled(model.selectedMessage == nil)
             ToolbarItem {
                 if model.isSyncing {
                     ProgressView().controlSize(.small)

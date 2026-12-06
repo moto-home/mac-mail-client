@@ -9,6 +9,8 @@ public protocol MailProvider: Sendable {
     func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws
     /// The full content of one message.
     func fetchBody(remoteId: String) async throws -> RemoteBody
+    /// Applies an action on the server.
+    func perform(_ action: MessageAction, remoteIds: [String]) async throws
 }
 
 extension MailProvider {
@@ -103,5 +105,16 @@ public actor SyncEngine {
         let body = MessageBody(messageId: messageId, html: remote.html, text: remote.text)
         try database.save(body)
         return body
+    }
+
+    /// Applies the action to the database at once (the UI updates), then on each account's server.
+    /// Moves (archive, trash) only take the message out of its folders here; the next sync shows where it went.
+    /// On failure the caller should sync the accounts again, which restores the server's state.
+    public func perform(_ action: MessageAction, messageIds: [String]) async throws {
+        let messages = try database.applyLocally(action, messageIds: messageIds)
+        for (accountId, group) in Dictionary(grouping: messages, by: \.accountId) {
+            guard let provider = providers[accountId] else { continue }
+            try await provider.perform(action, remoteIds: group.map(\.remoteId))
+        }
     }
 }

@@ -21,6 +21,10 @@ struct FakeProvider: MailProvider {
         if fails { throw Failure() }
         return RemoteBody(html: "<p>Body of \(remoteId)</p>")
     }
+
+    func perform(_ action: MessageAction, remoteIds: [String]) async throws {
+        if fails { throw Failure() }
+    }
 }
 
 @Suite struct SyncEngineTests {
@@ -77,6 +81,7 @@ struct FakeProvider: MailProvider {
                 try await deliver(SyncBatch(newCursor: "done"))
             }
             func fetchBody(remoteId: String) async throws -> RemoteBody { RemoteBody() }
+            func perform(_ action: MessageAction, remoteIds: [String]) async throws {}
         }
         let db = try makeDatabase()
         let engine = SyncEngine(database: db)
@@ -107,5 +112,39 @@ struct FakeProvider: MailProvider {
         #expect(try db.body(messageId: "a1/m1")?.text == "Hello", "an update keeps the body")
         try db.apply(SyncBatch(deletedRemoteIds: ["m1"]), accountId: "a1")
         #expect(try db.body(messageId: "a1/m1") == nil)
+    }
+
+    @Test func actionsChangeTheDatabaseAtOnce() async throws {
+        let db = try makeDatabase()
+        try db.replaceFolders([RemoteFolder(remoteId: "INBOX", name: "Inbox", role: .inbox),
+                               RemoteFolder(remoteId: "Label_1", name: "Work", role: .custom)], accountId: "a1")
+        var labelled = remote("m2")
+        labelled.folderRemoteIds = ["INBOX", "Label_1"]
+        try db.apply(SyncBatch(upserted: [remote("m1"), labelled, remote("m3")]), accountId: "a1")
+        let engine = SyncEngine(database: db)
+        await engine.register(FakeProvider(batches: [:]), accountId: "a1")
+
+        try await engine.perform(.setRead(true), messageIds: ["a1/m1"])
+        try await engine.perform(.setFlagged(true), messageIds: ["a1/m1"])
+        #expect(try db.message(id: "a1/m1")?.isRead == true)
+        #expect(try db.message(id: "a1/m1")?.isFlagged == true)
+
+        // Archive leaves other labels; a message in no folder any more is gone until the next sync places it.
+        try await engine.perform(.archive, messageIds: ["a1/m1", "a1/m2"])
+        #expect(try db.messages(MessageQuery(role: .inbox)).map(\.remoteId) == ["m3"])
+        #expect(try db.message(id: "a1/m1") == nil)
+        #expect(try db.messages(MessageQuery(role: .custom)).map(\.remoteId) == ["m2"])
+
+        try await engine.perform(.trash, messageIds: ["a1/m2"])
+        #expect(try db.message(id: "a1/m2") == nil)
+    }
+
+    @Test func serverFailureIsReported() async throws {
+        let db = try makeDatabase()
+        try db.replaceFolders([RemoteFolder(remoteId: "INBOX", name: "Inbox", role: .inbox)], accountId: "a1")
+        try db.apply(SyncBatch(upserted: [remote("m1")]), accountId: "a1")
+        let engine = SyncEngine(database: db)
+        await engine.register(FakeProvider(batches: [:], fails: true), accountId: "a1")
+        await #expect(throws: FakeProvider.Failure.self) { try await engine.perform(.setRead(true), messageIds: ["a1/m1"]) }
     }
 }

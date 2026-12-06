@@ -116,4 +116,21 @@ import Testing
         http.on("/messages/m1", #"{"body":{"contentType":"text","content":"Salut"}}"#)
         #expect(try await provider.fetchBody(remoteId: "m1") == RemoteBody(text: "Salut"))
     }
+
+    @Test func actionsPatchOrMove() async throws {
+        http.on("/messages/m1", "{}")
+        http.on("/messages/m1/move", "{}")
+        try await provider.perform(.setFlagged(true), remoteIds: ["m1"])
+        var request = try #require(http.requests.last)
+        #expect(request.httpMethod == "PATCH")
+        let flag = try #require(JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary)
+        #expect(flag == ["flag": ["flagStatus": "flagged"]] as NSDictionary)
+
+        try await provider.perform(.trash, remoteIds: ["m1"])
+        request = try #require(http.requests.last)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path.hasSuffix("/messages/m1/move") == true)
+        let move = try #require(JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary)
+        #expect(move == ["destinationId": "deleteditems"] as NSDictionary)
+    }
 }

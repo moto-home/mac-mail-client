@@ -35,11 +35,28 @@ public struct AuthorizedJSONClient: Sendable {
     public func get<T: Decodable>(_ url: URL, as type: T.Type = T.self, headers: [String: String] = [:]) async throws -> T {
         var request = URLRequest(url: url)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return try JSONDecoder().decode(T.self, from: try await perform(request))
+    }
+
+    /// A write (POST, PATCH, ...) with an optional JSON body. Returns the response body.
+    @discardableResult
+    public func send(_ method: String, _ url: URL, json: [String: Any]? = nil) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        }
+        return try await perform(request)
+    }
+
+    func perform(_ request: URLRequest) async throws -> Data {
+        var request = request
         request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
         let (data, response) = try await http.send(request)
         guard (200..<300).contains(response.statusCode) else {
             throw HTTPStatusError(status: response.statusCode, body: String(decoding: data.prefix(2_000), as: UTF8.self))
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 }

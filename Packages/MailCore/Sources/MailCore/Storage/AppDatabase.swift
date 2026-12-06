@@ -113,6 +113,30 @@ extension AppDatabase {
         try writer.write { db in try body.save(db) }
     }
 
+    /// Local half of a user action. Returns the messages it touched, as they were before.
+    @discardableResult
+    public func applyLocally(_ action: MessageAction, messageIds: [String]) throws -> [Message] {
+        try writer.write { db in
+            let messages = try Message.fetchAll(db, keys: messageIds)
+            let ids = messages.map(\.id)
+            switch action {
+            case .setRead(let read):
+                try Message.filter(keys: ids).updateAll(db, Column("isRead").set(to: read))
+            case .setFlagged(let flagged):
+                try Message.filter(keys: ids).updateAll(db, Column("isFlagged").set(to: flagged))
+            case .archive, .trash:
+                let inboxOnly = action == .archive ? " AND folderId IN (SELECT id FROM folder WHERE role = 'inbox')" : ""
+                for id in ids {
+                    try db.execute(sql: "DELETE FROM messageFolder WHERE messageId = ?" + inboxOnly, arguments: [id])
+                    if try MessageFolder.filter(Column("messageId") == id).fetchCount(db) == 0 {
+                        _ = try Message.deleteOne(db, key: id)
+                    }
+                }
+            }
+            return messages
+        }
+    }
+
     /// Applies one batch and stores its cursor atomically: a crash never leaves a cursor ahead of the data.
     public func apply(_ batch: SyncBatch, accountId: String) throws {
         try writer.write { db in

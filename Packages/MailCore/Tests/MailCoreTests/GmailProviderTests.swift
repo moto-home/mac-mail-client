@@ -155,4 +155,26 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
         #expect(body.html == "<b>big</b>")
         #expect(body.text == nil)
     }
+
+    func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
+        try #require(JSONSerialization.jsonObject(with: try #require(request?.httpBody)) as? NSDictionary)
+    }
+
+    @Test func labelActionsUseBatchModify() async throws {
+        http.on("/messages/batchModify", "")
+        try await provider.perform(.archive, remoteIds: ["m1", "m2"])
+        let request = http.requests.last
+        #expect(request?.httpMethod == "POST")
+        #expect(try jsonBody(request) == ["ids": ["m1", "m2"], "addLabelIds": [String](), "removeLabelIds": ["INBOX"]] as NSDictionary)
+        try await provider.perform(.setRead(false), remoteIds: ["m1"])
+        #expect(try jsonBody(http.requests.last)["addLabelIds"] as? [String] == ["UNREAD"])
+    }
+
+    @Test func trashUsesTheTrashEndpoint() async throws {
+        http.on("/messages/m1/trash", "{}")
+        try await provider.perform(.trash, remoteIds: ["m1"])
+        #expect(http.requests.last?.url?.path.hasSuffix("/messages/m1/trash") == true)
+        http.on("/messages/m2/trash", status: 403, "{}")
+        await #expect(throws: HTTPStatusError.self) { try await provider.perform(.trash, remoteIds: ["m2"]) }
+    }
 }
