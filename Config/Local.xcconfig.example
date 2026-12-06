@@ -3,5 +3,7 @@
 GOOGLE_CLIENT_ID =
 // Microsoft Entra: Application (client) ID, a GUID
 MICROSOFT_CLIENT_ID =
+// Microsoft tenant: "common" for multi-tenant apps, else your tenant domain or id
+// MICROSOFT_TENANT = common
 // Optional: your Apple developer team, for signing
 // DEVELOPMENT_TEAM =

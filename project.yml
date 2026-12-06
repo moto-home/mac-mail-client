@@ -25,6 +25,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         GoogleClientID: $(GOOGLE_CLIENT_ID)
         MicrosoftClientID: $(MICROSOFT_CLIENT_ID)
+        MicrosoftTenant: $(MICROSOFT_TENANT)
     entitlements:
       path: App/Resources/MailClient.entitlements
       properties:

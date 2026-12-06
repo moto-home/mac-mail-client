@@ -25,6 +25,18 @@ import Testing
         let ms = OAuthProvider.microsoft(clientId: "id", bundleId: "com.example.Mail")
         #expect(ms.redirectURI == "msauth.com.example.Mail://auth")
         #expect(ms.scopes.contains("offline_access"))
+        #expect(ms.authorizeURL.absoluteString.contains("/common/"))
+        let single = OAuthProvider.microsoft(clientId: "id", bundleId: "b", tenant: "contoso.com")
+        #expect(single.authorizeURL.absoluteString == "https://login.microsoftonline.com/contoso.com/oauth2/v2.0/authorize")
+        #expect(single.tokenURL.absoluteString == "https://login.microsoftonline.com/contoso.com/oauth2/v2.0/token")
+    }
+
+    @Test func errorDescriptionDecodesPlusAsSpace() {
+        let p = OAuthProvider.microsoft(clientId: "id", bundleId: "b")
+        #expect(throws: OAuthError.authorizationDenied("invalid_request: AADSTS50194: Use a tenant")) {
+            try p.authorizationCode(from: URL(string: "msauth.b://auth?error=invalid_request&error_description=AADSTS50194:+Use+a+tenant&state=s")!,
+                                    expectedState: "s")
+        }
     }
 
     @Test func authorizationURLCarriesPKCEAndState() throws {

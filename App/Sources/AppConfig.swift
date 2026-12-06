@@ -4,6 +4,7 @@ import Foundation
 enum AppConfig {
     static var googleClientId: String? { value("GoogleClientID") }
     static var microsoftClientId: String? { value("MicrosoftClientID") }
+    static var microsoftTenant: String { value("MicrosoftTenant") ?? "common" }
     static var bundleId: String { Bundle.main.bundleIdentifier ?? "MailClient" }
 
     private static func value(_ key: String) -> String? {
