@@ -1,4 +1,4 @@
 // Shared build settings. OAuth client ids are public identifiers, not secrets; Config/Local.xcconfig can override them.
 GOOGLE_CLIENT_ID = 640785773675-igat0bdaag3uf9hkg3la4m1i275ge22c.apps.googleusercontent.com
-MICROSOFT_CLIENT_ID =
+MICROSOFT_CLIENT_ID = d0a4162a-1575-46d0-aa75-199fa9ea4aa5
 #include? "Local.xcconfig"
