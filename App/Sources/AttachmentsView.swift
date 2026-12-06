@@ -45,7 +45,7 @@ struct AttachmentsView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(attachment.filename).font(.callout).lineLimit(1)
-                Text(attachment.size, format: .byteCount(style: .file)).font(.caption2).foregroundStyle(.secondary)
+                Text(Int64(attachment.size), format: .byteCount(style: .file)).font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 10)
