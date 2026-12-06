@@ -129,7 +129,8 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
 
     @Test func bodyWalksTheMimeTreeAndSkipsAttachments() async throws {
         let html = Self.b64url("<p>Bună ziua ?></p>")
-        let text = Self.b64url("Mulțumesc", encoding: .windowsCP1250)
+        // windows-1250 has the cedilla letters (ţ, ş), not the comma-below ones.
+        let text = Self.b64url("Mul\u{0163}umesc, \u{015F}tii?", encoding: .windowsCP1250)
         let file = Self.b64url("<p>not this</p>")
         http.on("/messages/m1", query: "format=full", """
         {"id":"m1","payload":{"mimeType":"multipart/mixed","parts":[
@@ -142,7 +143,7 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
         """)
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body.html == "<p>Bună ziua ?></p>")
-        #expect(body.text == "Mulțumesc")
+        #expect(body.text == "Mul\u{0163}umesc, \u{015F}tii?")
     }
 
     @Test func largeBodyPartIsFetchedSeparately() async throws {
