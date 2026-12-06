@@ -84,6 +84,10 @@ public struct AppDatabase: Sendable {
                 t.column("text", .text)
             }
         }
+        migrator.registerMigration("v3") { db in
+            // Bodies stored before inline pictures were embedded: download them again on next open.
+            try db.execute(sql: "DELETE FROM messageBody WHERE html LIKE '%cid:%'")
+        }
         return migrator
     }
 }
