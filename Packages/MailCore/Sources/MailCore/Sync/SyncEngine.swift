@@ -1,10 +1,26 @@
 import Foundation
+import os
 
 /// One implementation per account type (Gmail API, Microsoft Graph, IMAP).
 public protocol MailProvider: Sendable {
     func fetchFolders() async throws -> [RemoteFolder]
-    /// Changes since `cursor`; nil means a first, full sync.
-    func fetchChanges(since cursor: String?) async throws -> SyncBatch
+    /// Changes since `cursor` (nil: first, full sync), handed over in one or more batches.
+    /// Each batch is stored before the next is fetched, so mail appears while a long sync runs.
+    func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws
+}
+
+extension MailProvider {
+    /// All changes as one batch. Convenient for tests and small syncs.
+    public func fetchChanges(since cursor: String?) async throws -> SyncBatch {
+        let collector = BatchCollector()
+        try await fetchChanges(since: cursor) { await collector.add($0) }
+        return await collector.batch
+    }
+}
+
+actor BatchCollector {
+    private(set) var batch = SyncBatch()
+    func add(_ next: SyncBatch) { batch.merge(next) }
 }
 
 public enum SyncStatus: Sendable, Equatable {
@@ -16,6 +32,7 @@ public enum SyncStatus: Sendable, Equatable {
 /// Runs all network work off the main thread and writes results to the database.
 /// The UI never waits on it: it observes the database.
 public actor SyncEngine {
+    static let log = Logger(subsystem: "MailCore", category: "sync")
     private let database: AppDatabase
     private var providers: [String: any MailProvider] = [:]
     private var running: Set<String> = []
@@ -52,10 +69,13 @@ public actor SyncEngine {
             let folders = try await provider.fetchFolders()
             try database.replaceFolders(folders, accountId: accountId)
             let cursor = try database.account(id: accountId)?.syncCursor
-            let batch = try await provider.fetchChanges(since: cursor)
-            try database.apply(batch, accountId: accountId)
+            let database = self.database
+            try await provider.fetchChanges(since: cursor) { batch in
+                try database.apply(batch, accountId: accountId)
+            }
             status[accountId] = .idle
         } catch {
+            Self.log.error("Sync failed for account \(accountId, privacy: .public): \(String(describing: error), privacy: .public)")
             status[accountId] = .failed(String(describing: error))
         }
     }

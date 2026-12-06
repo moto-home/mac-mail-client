@@ -68,7 +68,9 @@ import Testing
         """)
         http.on("/messages/m3", message("m3", folder: "F-IN", subject: "Full", read: true))
         let batch = try await provider.fetchChanges(since: cursor)
-        #expect(batch.deletedRemoteIds == ["m1"])
+        #expect(batch.deletedRemoteIds.isEmpty)
+        #expect(Set(batch.unlinked) == [.init(messageRemoteId: "m1", folderRemoteId: "F-IN"),
+                                        .init(messageRemoteId: "m2", folderRemoteId: "F-IN")])
         #expect(batch.upserted.first { $0.remoteId == "m2" }?.folderRemoteIds == ["F-SENT"])
         #expect(batch.upserted.first { $0.remoteId == "m3" }?.subject == "Full")
         #expect(batch.newCursor?.contains("deltatoken=d2") == true)
@@ -84,5 +86,21 @@ import Testing
         let batch = try await provider.fetchChanges(since: cursor)
         #expect(batch.upserted.map(\.remoteId) == ["m1"])
         #expect(batch.newCursor?.contains("deltatoken=new") == true)
+    }
+
+    @Test func moveIntoAnEarlierFolderSurvivesTheLaterRemoval() async throws {
+        // Inbox is synced before Sent: the message arrives in Inbox, then Sent reports it removed.
+        let db = try AppDatabase.inMemory()
+        try db.save(Account(id: "a1", kind: .microsoft365, email: "me@example.com", displayName: "Me"))
+        http.on("/mailFolders/F-IN/messages/delta", """
+        {"value":[\(message("m1", folder: "F-IN"))],"@odata.deltaLink":"https://x/delta?$deltatoken=i"}
+        """)
+        http.on("/mailFolders/F-SENT/messages/delta", """
+        {"value":[{"id":"m1","@removed":{"reason":"deleted"}},{"id":"m9","@removed":{"reason":"deleted"}}],"@odata.deltaLink":"https://x/delta?$deltatoken=s"}
+        """)
+        let engine = SyncEngine(database: db)
+        await engine.register(provider, accountId: "a1")
+        await engine.sync(accountId: "a1")
+        #expect(try db.messages(MessageQuery(role: .inbox)).map(\.remoteId) == ["m1"])
     }
 }

@@ -46,12 +46,35 @@ public struct RemoteMessage: Sendable, Hashable {
 public struct SyncBatch: Sendable {
     public var upserted: [RemoteMessage]
     public var deletedRemoteIds: [String]
+    /// Message removed from one folder (remote message id, remote folder id). It is deleted once no folder holds it.
+    public var unlinked: [Unlink]
     /// Cursor to store after the batch is applied. Nil keeps the previous cursor.
     public var newCursor: String?
 
-    public init(upserted: [RemoteMessage] = [], deletedRemoteIds: [String] = [], newCursor: String? = nil) {
+    public init(upserted: [RemoteMessage] = [], deletedRemoteIds: [String] = [], unlinked: [Unlink] = [], newCursor: String? = nil) {
         self.upserted = upserted
         self.deletedRemoteIds = deletedRemoteIds
+        self.unlinked = unlinked
         self.newCursor = newCursor
+    }
+
+    public struct Unlink: Sendable, Hashable {
+        public var messageRemoteId: String
+        public var folderRemoteId: String
+
+        public init(messageRemoteId: String, folderRemoteId: String) {
+            self.messageRemoteId = messageRemoteId
+            self.folderRemoteId = folderRemoteId
+        }
+    }
+
+    /// Folds a later batch into this one, as if both had been applied in order.
+    mutating func merge(_ later: SyncBatch) {
+        let laterUpserts = Set(later.upserted.map(\.remoteId))
+        let laterDeletes = Set(later.deletedRemoteIds)
+        upserted = upserted.filter { !laterUpserts.contains($0.remoteId) && !laterDeletes.contains($0.remoteId) } + later.upserted
+        deletedRemoteIds = deletedRemoteIds.filter { !laterUpserts.contains($0) && !laterDeletes.contains($0) } + later.deletedRemoteIds
+        unlinked += later.unlinked
+        newCursor = later.newCursor ?? newCursor
     }
 }

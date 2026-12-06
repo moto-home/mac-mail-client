@@ -83,6 +83,14 @@ import Testing
         #expect(try db.messages(MessageQuery(role: .sent)).isEmpty)
     }
 
+    @Test func unlinkDeletesOnlyMessagesNoFolderHolds() throws {
+        try db.apply(SyncBatch(upserted: [message("m1", folders: ["INBOX", "SENT"]), message("m2")]), accountId: "a1")
+        try db.apply(SyncBatch(unlinked: [.init(messageRemoteId: "m1", folderRemoteId: "INBOX"),
+                                          .init(messageRemoteId: "m2", folderRemoteId: "INBOX")]), accountId: "a1")
+        #expect(try db.messages(MessageQuery(role: nil)).map(\.remoteId) == ["m1"])
+        #expect(try db.messages(MessageQuery(role: .sent)).map(\.remoteId) == ["m1"])
+    }
+
     @Test func deletingAccountCascades() throws {
         try db.apply(SyncBatch(upserted: [message("m1")]), accountId: "a1")
         try db.deleteAccount(id: "a1")
