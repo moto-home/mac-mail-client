@@ -45,7 +45,7 @@ import Testing
         #expect(throws: OAuthError.stateMismatch) {
             try p.authorizationCode(from: URL(string: "msauth.b://auth?code=abc&state=x")!, expectedState: "s")
         }
-        #expect(throws: OAuthError.authorizationDenied("User cancelled")) {
+        #expect(throws: OAuthError.authorizationDenied("access_denied: User cancelled")) {
             try p.authorizationCode(from: URL(string: "msauth.b://auth?error=access_denied&error_description=User%20cancelled")!,
                                     expectedState: "s")
         }

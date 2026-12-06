@@ -5,9 +5,11 @@ public protocol HTTPClient: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
-public struct HTTPStatusError: Error, Equatable {
+public struct HTTPStatusError: LocalizedError, Equatable {
     public let status: Int
     public let body: String
+
+    public var errorDescription: String? { "Server answered HTTP \(status): \(body.prefix(500))" }
 }
 
 extension URLSession: HTTPClient {

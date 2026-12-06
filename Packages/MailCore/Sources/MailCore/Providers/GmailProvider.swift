@@ -37,17 +37,20 @@ public struct GmailProvider: MailProvider {
 
     // MARK: Changes
 
-    public func fetchChanges(since cursor: String?) async throws -> SyncBatch {
-        guard let cursor else { return try await fullSync() }
+    public func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
+        guard let cursor else { return try await fullSync(deliver: deliver) }
+        let batch: SyncBatch
         do {
-            return try await incrementalSync(from: cursor)
+            batch = try await incrementalSync(from: cursor)
         } catch let error as HTTPStatusError where error.status == 404 {
             // historyId too old: Gmail asks for a full sync.
-            return try await fullSync()
+            return try await fullSync(deliver: deliver)
         }
+        try await deliver(batch)
     }
 
-    func fullSync() async throws -> SyncBatch {
+    /// Lists recent ids, then stores their headers 100 at a time, newest first. The cursor comes with the last batch.
+    func fullSync(deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
         // Read the historyId first, so changes made while listing are picked up next time.
         let profile: Profile = try await client.get(Self.url("profile"))
         var ids: [String] = []
@@ -59,8 +62,15 @@ public struct GmailProvider: MailProvider {
             ids += (page.messages ?? []).map(\.id)
             pageToken = page.nextPageToken
         } while pageToken != nil && ids.count < options.initialLimit
-        let (messages, missing) = try await fetchMetadata(Array(ids.prefix(options.initialLimit)))
-        return SyncBatch(upserted: messages, deletedRemoteIds: missing, newCursor: profile.historyId)
+        ids = Array(ids.prefix(options.initialLimit))
+        var start = 0
+        repeat {
+            let chunk = Array(ids[start..<min(start + 100, ids.count)])
+            start += chunk.count
+            let (messages, missing) = try await fetchMetadata(chunk)
+            try await deliver(SyncBatch(upserted: messages, deletedRemoteIds: missing,
+                                        newCursor: start >= ids.count ? profile.historyId : nil))
+        } while start < ids.count
     }
 
     func incrementalSync(from historyId: String) async throws -> SyncBatch {

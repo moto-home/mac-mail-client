@@ -13,8 +13,8 @@ struct FakeProvider: MailProvider {
         return folders
     }
 
-    func fetchChanges(since cursor: String?) async throws -> SyncBatch {
-        batches[cursor] ?? SyncBatch()
+    func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
+        try await deliver(batches[cursor] ?? SyncBatch())
     }
 }
 
@@ -57,5 +57,25 @@ struct FakeProvider: MailProvider {
             return
         }
         #expect(try db.account(id: "a1")?.syncCursor == nil)
+    }
+
+    @Test func batchesAreStoredAsTheyArriveAndCursorComesLast() async throws {
+        struct TwoStep: MailProvider {
+            let db: AppDatabase
+            func fetchFolders() async throws -> [RemoteFolder] { [RemoteFolder(remoteId: "INBOX", name: "Inbox", role: .inbox)] }
+            func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
+                try await deliver(SyncBatch(upserted: [RemoteMessage(remoteId: "m1", folderRemoteIds: ["INBOX"], subject: "1",
+                                                                     fromName: "X", fromAddress: "x@example.com", date: Date(), snippet: "")]))
+                // The first batch is already visible, the cursor not yet.
+                #expect(try db.messages(MessageQuery()).count == 1)
+                #expect(try db.account(id: "a1")?.syncCursor == nil)
+                try await deliver(SyncBatch(newCursor: "done"))
+            }
+        }
+        let db = try makeDatabase()
+        let engine = SyncEngine(database: db)
+        await engine.register(TwoStep(db: db), accountId: "a1")
+        await engine.sync(accountId: "a1")
+        #expect(try db.account(id: "a1")?.syncCursor == "done")
     }
 }

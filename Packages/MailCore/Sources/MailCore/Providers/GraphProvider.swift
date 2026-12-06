@@ -45,11 +45,9 @@ public struct GraphProvider: MailProvider {
 
     // MARK: Changes
 
-    public func fetchChanges(since cursor: String?) async throws -> SyncBatch {
+    public func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
         let folders = try await fetchFolders()
         var links = cursor.flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
-        var upserted: [String: RemoteMessage] = [:]
-        var removed = Set<String>()
 
         for folder in folders {
             var url = links[folder.remoteId].flatMap(URL.init(string:)) ?? initialDeltaURL(folderId: folder.remoteId)
@@ -63,25 +61,26 @@ public struct GraphProvider: MailProvider {
                     url = initialDeltaURL(folderId: folder.remoteId)
                     continue
                 }
+                var batch = SyncBatch()
                 for item in page.value {
                     if item.removed != nil {
-                        removed.insert(item.id)
+                        // Removed from this folder: deleted, or moved to another folder (which reports it there).
+                        batch.unlinked.append(.init(messageRemoteId: item.id, folderRemoteId: folder.remoteId))
                     } else if let message = try await complete(item, folderId: folder.remoteId) {
-                        upserted[message.remoteId] = message
+                        batch.upserted.append(message)
                     }
                 }
                 if let next = page.nextLink.flatMap(URL.init(string:)) {
+                    try await deliver(batch)
                     url = next
                 } else {
                     if let delta = page.deltaLink { links[folder.remoteId] = delta }
+                    batch.newCursor = String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
+                    try await deliver(batch)
                     break
                 }
             }
         }
-        // A move shows as a removal from one folder and an addition to another.
-        removed.subtract(upserted.keys)
-        let newCursor = String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
-        return SyncBatch(upserted: Array(upserted.values), deletedRemoteIds: removed.sorted(), newCursor: newCursor)
     }
 
     func initialDeltaURL(folderId: String) -> URL {

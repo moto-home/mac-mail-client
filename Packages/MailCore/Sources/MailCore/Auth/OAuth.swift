@@ -67,7 +67,9 @@ public struct OAuthProvider: Sendable, Hashable {
     public func authorizationCode(from callback: URL, expectedState: String) throws -> String {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        if let error = value("error") { throw OAuthError.authorizationDenied(value("error_description") ?? error) }
+        if let error = value("error") {
+            throw OAuthError.authorizationDenied([error, value("error_description")].compactMap { $0 }.joined(separator: ": "))
+        }
         guard value("state") == expectedState else { throw OAuthError.stateMismatch }
         guard let code = value("code") else { throw OAuthError.missingCode }
         return code
@@ -104,12 +106,22 @@ public struct OAuthProvider: Sendable, Hashable {
     }
 }
 
-public enum OAuthError: Error, Equatable {
+public enum OAuthError: LocalizedError, Equatable {
     case authorizationDenied(String)
     case stateMismatch
     case missingCode
     case tokenEndpoint(status: Int, body: String)
     case noRefreshToken
+
+    public var errorDescription: String? {
+        switch self {
+        case .authorizationDenied(let reason): "Sign-in was refused: \(reason)"
+        case .stateMismatch: "Sign-in failed: the response did not match the request. Try again."
+        case .missingCode: "Sign-in failed: no authorization code came back."
+        case .tokenEndpoint(let status, let body): "Sign-in failed at the token step (HTTP \(status)): \(body.prefix(500))"
+        case .noRefreshToken: "This account needs to sign in again."
+        }
+    }
 }
 
 public struct OAuthTokens: Codable, Sendable, Equatable {

@@ -118,6 +118,14 @@ extension AppDatabase {
                     try MessageFolder(messageId: message.id, folderId: folderId).insert(db)
                 }
             }
+            for unlink in batch.unlinked {
+                let messageId = Message.localId(accountId: accountId, remoteId: unlink.messageRemoteId)
+                let folderId = Folder.localId(accountId: accountId, remoteId: unlink.folderRemoteId)
+                try MessageFolder.filter(Column("messageId") == messageId && Column("folderId") == folderId).deleteAll(db)
+                if try MessageFolder.filter(Column("messageId") == messageId).fetchCount(db) == 0 {
+                    _ = try Message.deleteOne(db, key: messageId)
+                }
+            }
             let deletedIds = batch.deletedRemoteIds.map { Message.localId(accountId: accountId, remoteId: $0) }
             try Message.deleteAll(db, keys: deletedIds)
             if let cursor = batch.newCursor {
