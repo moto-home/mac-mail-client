@@ -11,9 +11,16 @@ public struct AccountProfile: Sendable, Equatable {
     }
 }
 
-public enum ProfileError: Error, Equatable {
+public enum ProfileError: LocalizedError, Equatable {
     case http(status: Int)
     case missingEmail
+
+    public var errorDescription: String? {
+        switch self {
+        case .http(let status): "Could not read the account profile (HTTP \(status))."
+        case .missingEmail: "The account profile has no email address."
+        }
+    }
 }
 
 public enum ProfileFetcher {
