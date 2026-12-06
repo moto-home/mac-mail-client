@@ -103,4 +103,17 @@ import Testing
         await engine.sync(accountId: "a1")
         #expect(try db.messages(MessageQuery(role: .inbox)).map(\.remoteId) == ["m1"])
     }
+
+    @Test func bodyAsksForHTML() async throws {
+        http.on("/messages/m1", #"{"body":{"contentType":"html","content":"<p>Salut</p>"}}"#)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body == RemoteBody(html: "<p>Salut</p>"))
+        #expect(http.requests.last?.value(forHTTPHeaderField: "Prefer") == #"outlook.body-content-type="html""#)
+        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body")
+    }
+
+    @Test func plainTextBodyStaysText() async throws {
+        http.on("/messages/m1", #"{"body":{"contentType":"text","content":"Salut"}}"#)
+        #expect(try await provider.fetchBody(remoteId: "m1") == RemoteBody(text: "Salut"))
+    }
 }

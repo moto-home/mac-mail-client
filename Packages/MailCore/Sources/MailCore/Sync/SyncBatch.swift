@@ -42,6 +42,17 @@ public struct RemoteMessage: Sendable, Hashable {
     }
 }
 
+/// A message's content as the provider returns it. Either part can be missing.
+public struct RemoteBody: Sendable, Hashable {
+    public var html: String?
+    public var text: String?
+
+    public init(html: String? = nil, text: String? = nil) {
+        self.html = html
+        self.text = text
+    }
+}
+
 /// One round of changes from a provider, applied to the database in a single transaction.
 public struct SyncBatch: Sendable {
     public var upserted: [RemoteMessage]

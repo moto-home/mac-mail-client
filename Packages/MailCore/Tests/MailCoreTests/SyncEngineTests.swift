@@ -16,6 +16,11 @@ struct FakeProvider: MailProvider {
     func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws {
         try await deliver(batches[cursor] ?? SyncBatch())
     }
+
+    func fetchBody(remoteId: String) async throws -> RemoteBody {
+        if fails { throw Failure() }
+        return RemoteBody(html: "<p>Body of \(remoteId)</p>")
+    }
 }
 
 @Suite struct SyncEngineTests {
@@ -71,11 +76,36 @@ struct FakeProvider: MailProvider {
                 #expect(try db.account(id: "a1")?.syncCursor == nil)
                 try await deliver(SyncBatch(newCursor: "done"))
             }
+            func fetchBody(remoteId: String) async throws -> RemoteBody { RemoteBody() }
         }
         let db = try makeDatabase()
         let engine = SyncEngine(database: db)
         await engine.register(TwoStep(db: db), accountId: "a1")
         await engine.sync(accountId: "a1")
         #expect(try db.account(id: "a1")?.syncCursor == "done")
+    }
+
+    @Test func bodyIsDownloadedOnceThenReadFromTheDatabase() async throws {
+        let db = try makeDatabase()
+        let engine = SyncEngine(database: db)
+        await engine.register(FakeProvider(batches: [nil: SyncBatch(upserted: [remote("m1")], newCursor: "c1")]), accountId: "a1")
+        await engine.sync(accountId: "a1")
+        let body = try await engine.body(messageId: "a1/m1")
+        #expect(body.html == "<p>Body of m1</p>")
+        // Stored: still available once the account can no longer reach its server.
+        await engine.unregister(accountId: "a1")
+        #expect(try await engine.body(messageId: "a1/m1") == body)
+        await #expect(throws: BodyError.messageNotFound) { try await engine.body(messageId: "a1/none") }
+    }
+
+    @Test func bodyGoesAwayWithItsMessage() async throws {
+        let db = try makeDatabase()
+        try db.replaceFolders([RemoteFolder(remoteId: "INBOX", name: "Inbox", role: .inbox)], accountId: "a1")
+        try db.apply(SyncBatch(upserted: [remote("m1")]), accountId: "a1")
+        try db.save(MessageBody(messageId: "a1/m1", html: nil, text: "Hello"))
+        try db.apply(SyncBatch(upserted: [remote("m1")]), accountId: "a1")
+        #expect(try db.body(messageId: "a1/m1")?.text == "Hello", "an update keeps the body")
+        try db.apply(SyncBatch(deletedRemoteIds: ["m1"]), accountId: "a1")
+        #expect(try db.body(messageId: "a1/m1") == nil)
     }
 }

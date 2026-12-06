@@ -108,6 +108,23 @@ public struct GraphProvider: MailProvider {
     }
 }
 
+// MARK: - Body
+
+extension GraphProvider {
+    public func fetchBody(remoteId: String) async throws -> RemoteBody {
+        var components = URLComponents(url: Self.base.appendingPathComponent("messages/\(remoteId)"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "$select", value: "body")]
+        let message: GraphBodyMessage = try await client.get(components.url!, headers: ["Prefer": "outlook.body-content-type=\"html\""])
+        guard let body = message.body, let content = body.content else { return RemoteBody() }
+        return body.contentType?.lowercased() == "html" ? RemoteBody(html: content) : RemoteBody(text: content)
+    }
+}
+
+struct GraphBodyMessage: Decodable {
+    struct Body: Decodable { let contentType: String?; let content: String? }
+    let body: Body?
+}
+
 // MARK: - Graph JSON
 
 struct GraphFolder: Decodable {
