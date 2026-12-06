@@ -120,6 +120,26 @@ extension GraphProvider {
     }
 }
 
+// MARK: - Actions
+
+extension GraphProvider {
+    public func perform(_ action: MessageAction, remoteIds: [String]) async throws {
+        for id in remoteIds {
+            let url = Self.base.appendingPathComponent("messages/\(id)")
+            switch action {
+            case .setRead(let read):
+                try await client.send("PATCH", url, json: ["isRead": read])
+            case .setFlagged(let flagged):
+                try await client.send("PATCH", url, json: ["flag": ["flagStatus": flagged ? "flagged" : "notFlagged"]])
+            case .archive:
+                try await client.send("POST", url.appendingPathComponent("move"), json: ["destinationId": "archive"])
+            case .trash:
+                try await client.send("POST", url.appendingPathComponent("move"), json: ["destinationId": "deleteditems"])
+            }
+        }
+    }
+}
+
 struct GraphBodyMessage: Decodable {
     struct Body: Decodable { let contentType: String?; let content: String? }
     let body: Body?

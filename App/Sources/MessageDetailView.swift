@@ -82,6 +82,7 @@ private struct MessageContentView: View {
             }
         }
         .task {
+            if !message.isRead { model.perform(.setRead(true), on: [message.id]) }
             do {
                 content = try await model.syncEngine.body(messageId: message.id)
             } catch {

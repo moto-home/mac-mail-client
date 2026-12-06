@@ -11,6 +11,7 @@ struct MessageListView: View {
                 .tag(message.id)
         }
         .listStyle(.inset)
+        .onDeleteCommand { model.perform(.trash, on: model.selectedIds) }
         .overlay {
             if model.messages.isEmpty {
                 ContentUnavailableView(emptyTitle, systemImage: model.mailbox.systemImage, description: Text(emptyHint))
@@ -19,6 +20,9 @@ struct MessageListView: View {
         .navigationTitle(model.listTitle)
         .navigationSubtitle(model.listSubtitle)
         .toolbar {
+            ToolbarItemGroup {
+                MessageActionButtons()
+            }
             ToolbarItem {
                 if model.isSyncing {
                     ProgressView().controlSize(.small)
@@ -39,6 +43,28 @@ struct MessageListView: View {
     private var emptyHint: String {
         if !model.searchText.isEmpty { return "Nothing matches “\(model.searchText)”." }
         return model.summary.accounts.isEmpty ? "Add an account from the sidebar to get started." : "This mailbox is empty."
+    }
+}
+
+/// Archive, Trash, Flag and Read for the selected message.
+struct MessageActionButtons: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let isFlagged = model.selectedMessage?.isFlagged == true
+        let isUnread = model.selectedMessage?.isRead == false
+        Group {
+            Button("Archive", systemImage: "archivebox") { model.perform(.archive, on: model.selectedIds) }
+                .help("Archive (⌃⌘A)")
+            Button("Trash", systemImage: "trash") { model.perform(.trash, on: model.selectedIds) }
+                .help("Move to Trash (⌫)")
+            Button(isFlagged ? "Unflag" : "Flag", systemImage: isFlagged ? "flag.slash" : "flag") { model.toggleFlag() }
+                .help("Flag (⇧⌘L)")
+            Button(isUnread ? "Mark as Read" : "Mark as Unread",
+                   systemImage: isUnread ? "envelope.open" : "envelope.badge") { model.toggleRead() }
+                .help("Mark as Read or Unread (⇧⌘U)")
+        }
+        .disabled(model.selectedMessage == nil)
     }
 }
 

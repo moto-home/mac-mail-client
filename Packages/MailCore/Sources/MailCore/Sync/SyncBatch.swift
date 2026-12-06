@@ -42,6 +42,16 @@ public struct RemoteMessage: Sendable, Hashable {
     }
 }
 
+/// Something the user does to messages. Applied locally at once, then on the server.
+public enum MessageAction: Sendable, Hashable {
+    case setRead(Bool)
+    case setFlagged(Bool)
+    /// Out of the inbox (Gmail: remove the INBOX label; Microsoft 365: move to Archive).
+    case archive
+    /// To the provider's trash folder.
+    case trash
+}
+
 /// A message's content as the provider returns it. Either part can be missing.
 public struct RemoteBody: Sendable, Hashable {
     public var html: String?

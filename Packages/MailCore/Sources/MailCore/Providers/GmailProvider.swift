@@ -124,6 +124,26 @@ public struct GmailProvider: MailProvider {
         return (messages, missing)
     }
 
+    // MARK: Actions
+
+    public func perform(_ action: MessageAction, remoteIds: [String]) async throws {
+        guard !remoteIds.isEmpty else { return }
+        let (add, remove): ([String], [String])
+        switch action {
+        case .setRead(let read): (add, remove) = read ? ([], ["UNREAD"]) : (["UNREAD"], [])
+        case .setFlagged(let flagged): (add, remove) = flagged ? (["STARRED"], []) : ([], ["STARRED"])
+        case .archive: (add, remove) = ([], ["INBOX"])
+        case .trash:
+            for id in remoteIds { try await client.send("POST", Self.url("messages/\(id)/trash")) }
+            return
+        }
+        for start in stride(from: 0, to: remoteIds.count, by: 1_000) {
+            let ids = Array(remoteIds[start..<min(start + 1_000, remoteIds.count)])
+            try await client.send("POST", Self.url("messages/batchModify"),
+                                  json: ["ids": ids, "addLabelIds": add, "removeLabelIds": remove])
+        }
+    }
+
     // MARK: Body
 
     public func fetchBody(remoteId: String) async throws -> RemoteBody {
