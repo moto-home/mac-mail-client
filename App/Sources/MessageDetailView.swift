@@ -72,13 +72,23 @@ private struct MessageContentView: View {
         Group {
             if let content, let page = EmailHTML.document(for: content, allowRemoteContent: allowRemoteContent) {
                 VStack(spacing: 0) {
+                    if !content.attachments.isEmpty {
+                        AttachmentsView(attachments: content.attachments, messageId: message.id)
+                        Divider()
+                    }
                     if EmailHTML.hasRemoteContent(content) && !allowRemoteContent {
                         remoteContentBar
                     }
                     EmailWebView(html: page)
                 }
             } else {
-                snippet
+                VStack(spacing: 0) {
+                    if let content, !content.attachments.isEmpty {
+                        AttachmentsView(attachments: content.attachments, messageId: message.id)
+                        Divider()
+                    }
+                    snippet
+                }
             }
         }
         .task {

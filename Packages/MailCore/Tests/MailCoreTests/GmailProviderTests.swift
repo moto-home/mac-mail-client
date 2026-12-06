@@ -221,4 +221,20 @@ func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
         #expect(mime.contains("To: ana@x.ro\r\n"))
         #expect(mime.contains("In-Reply-To: <abc@mail>\r\n"))
     }
+
+    @Test func filesAreListedButInlinePicturesAreNot() async throws {
+        let html = Self.b64url(#"<img src="cid:logo@x">"#)
+        http.on("/messages/m1", query: "format=full", """
+        {"id":"m1","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"text/html","body":{"data":"\(html)"}},
+          {"mimeType":"image/png","filename":"logo.png","headers":[{"name":"Content-ID","value":"<logo@x>"}],"body":{"attachmentId":"IMG","size":3}},
+          {"mimeType":"application/pdf","filename":"offer.pdf","body":{"attachmentId":"PDF","size":1234}}
+        ]}}
+        """)
+        http.on("/messages/m1/attachments/IMG", #"{"data":"AQID"}"#)
+        http.on("/messages/m1/attachments/PDF", #"{"data":"\#(Self.b64url("%PDF"))"}"#)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.attachments == [Attachment(id: "PDF", filename: "offer.pdf", mimeType: "application/pdf", size: 1234)])
+        #expect(try await provider.fetchAttachment(remoteId: "m1", attachmentId: "PDF") == Data("%PDF".utf8))
+    }
 }

@@ -38,6 +38,11 @@ public struct AuthorizedJSONClient: Sendable {
         return try JSONDecoder().decode(T.self, from: try await perform(request))
     }
 
+    /// Raw bytes, e.g. a file download.
+    public func data(_ url: URL) async throws -> Data {
+        try await perform(URLRequest(url: url))
+    }
+
     /// A write (POST, PATCH, ...) with an optional JSON body. Returns the response body.
     @discardableResult
     public func send(_ method: String, _ url: URL, json: [String: Any]? = nil) async throws -> Data {

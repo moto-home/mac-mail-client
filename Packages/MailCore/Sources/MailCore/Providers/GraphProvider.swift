@@ -118,25 +118,40 @@ extension GraphProvider {
         var result = RemoteBody(to: (message.toRecipients ?? []).compactMap(\.emailAddress?.address),
                                 cc: (message.ccRecipients ?? []).compactMap(\.emailAddress?.address),
                                 internetMessageId: message.internetMessageId)
+        let list = try await attachmentList(remoteId: remoteId)
+        result.attachments = list.filter { $0.isInline != true }.map {
+            Attachment(id: $0.id, filename: $0.name ?? "Attachment", mimeType: $0.contentType ?? "application/octet-stream",
+                       size: $0.size ?? 0)
+        }
         guard let body = message.body, let content = body.content else { return result }
         if body.contentType?.lowercased() != "html" {
             result.text = content
         } else if InlineImages.references(in: content) {
-            result.html = InlineImages.embed(try await inlineImages(remoteId: remoteId), in: content)
+            result.html = InlineImages.embed(try await inlineImages(list, remoteId: remoteId), in: content)
         } else {
             result.html = content
         }
         return result
     }
 
-    /// Inline file attachments. The list gives only sizes; each picture is then fetched with its bytes.
-    func inlineImages(remoteId: String) async throws -> [InlineImages.Image] {
-        let messageURL = Self.base.appendingPathComponent("messages/\(remoteId)")
-        var components = URLComponents(url: messageURL.appendingPathComponent("attachments"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "$select", value: "id,isInline,contentType,size")]
+    /// Names and sizes only; bytes are fetched per file.
+    func attachmentList(remoteId: String) async throws -> [GraphAttachmentList.Item] {
+        let url = Self.base.appendingPathComponent("messages/\(remoteId)/attachments")
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "$select", value: "id,name,isInline,contentType,size")]
         let list: GraphAttachmentList = try await client.get(components.url!)
+        return list.value
+    }
+
+    public func fetchAttachment(remoteId: String, attachmentId: String) async throws -> Data {
+        try await client.data(Self.base.appendingPathComponent("messages/\(remoteId)/attachments/\(attachmentId)/$value"))
+    }
+
+    /// Inline pictures, each fetched with its bytes and Content-ID.
+    func inlineImages(_ list: [GraphAttachmentList.Item], remoteId: String) async throws -> [InlineImages.Image] {
+        let messageURL = Self.base.appendingPathComponent("messages/\(remoteId)")
         var images: [InlineImages.Image] = []
-        for item in list.value where item.isInline == true && (item.size ?? 0) <= InlineImages.maxBytes {
+        for item in list where item.isInline == true && (item.size ?? 0) <= InlineImages.maxBytes {
             let file: GraphAttachment = try await client.get(messageURL.appendingPathComponent("attachments/\(item.id)"))
             guard let contentId = file.contentId, let bytes = file.contentBytes.flatMap({ Data(base64Encoded: $0) }) else { continue }
             images.append(InlineImages.Image(contentId: contentId, mimeType: file.contentType ?? "application/octet-stream", data: bytes))
@@ -146,7 +161,7 @@ extension GraphProvider {
 }
 
 struct GraphAttachmentList: Decodable {
-    struct Item: Decodable { let id: String; let isInline: Bool?; let contentType: String?; let size: Int? }
+    struct Item: Decodable { let id: String; let name: String?; let isInline: Bool?; let contentType: String?; let size: Int? }
     let value: [Item]
 }
 
