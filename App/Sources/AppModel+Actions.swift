@@ -43,3 +43,22 @@ extension AppModel {
         return (after ?? messages[..<index].last { !skipping.contains($0.id) })?.id
     }
 }
+
+// MARK: - Compose
+
+extension AppModel {
+    /// A compose window for a reply, reply-all or forward of the selected message, or a new message.
+    func draft(_ kind: OutgoingMessage.Kind) async -> ComposeDraft {
+        guard kind != .new, let message = selectedMessage, let account = account(for: message) else {
+            return ComposeDraft(accountId: accountId ?? selectedMessage?.accountId)
+        }
+        let body = try? await syncEngine.body(messageId: message.id)
+        return ComposeDraft(accountId: account.id,
+                            message: .respond(kind, to: message, body: body, ownAddress: account.email))
+    }
+
+    func send(_ message: OutgoingMessage, accountId: String) async throws {
+        try await syncEngine.send(message, accountId: accountId)
+        Task { await runSync(accountId: accountId) }
+    }
+}

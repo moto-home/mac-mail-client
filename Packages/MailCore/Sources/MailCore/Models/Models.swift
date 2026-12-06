@@ -101,10 +101,21 @@ public struct MessageBody: Codable, Sendable, Hashable, FetchableRecord, Persist
     public var messageId: String
     public var html: String?
     public var text: String?
+    /// Recipient addresses, for Reply All.
+    public var to: [String]
+    public var cc: [String]
+    /// The Message-ID and References headers, for threading replies.
+    public var internetMessageId: String?
+    public var referencesHeader: String?
 
-    public init(messageId: String, html: String?, text: String?) {
+    public init(messageId: String, html: String?, text: String?, to: [String] = [], cc: [String] = [],
+                internetMessageId: String? = nil, referencesHeader: String? = nil) {
         self.messageId = messageId
         self.html = html
         self.text = text
+        self.to = to
+        self.cc = cc
+        self.internetMessageId = internetMessageId
+        self.referencesHeader = referencesHeader
     }
 }

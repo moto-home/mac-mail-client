@@ -49,11 +49,28 @@ struct MessageListView: View {
 /// Archive, Trash, Flag and Read for the selected message.
 struct MessageActionButtons: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let isFlagged = model.selectedMessage?.isFlagged == true
         let isUnread = model.selectedMessage?.isRead == false
+        Button("New Message", systemImage: "square.and.pencil") {
+            ComposeWindow.open(.new, model: model, openWindow: openWindow)
+        }
+        .help("New Message (⌘N)")
         Group {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                ComposeWindow.open(.reply, model: model, openWindow: openWindow)
+            }
+            .help("Reply (⌘R)")
+            Button("Reply All", systemImage: "arrowshape.turn.up.left.2") {
+                ComposeWindow.open(.replyAll, model: model, openWindow: openWindow)
+            }
+            .help("Reply All (⇧⌘R)")
+            Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                ComposeWindow.open(.forward, model: model, openWindow: openWindow)
+            }
+            .help("Forward (⇧⌘F)")
             Button("Archive", systemImage: "archivebox") { model.perform(.archive, on: model.selectedIds) }
                 .help("Archive (⌃⌘A)")
             Button("Trash", systemImage: "trash") { model.perform(.trash, on: model.selectedIds) }

@@ -11,6 +11,8 @@ public protocol MailProvider: Sendable {
     func fetchBody(remoteId: String) async throws -> RemoteBody
     /// Applies an action on the server.
     func perform(_ action: MessageAction, remoteIds: [String]) async throws
+    /// Sends a new message, reply or forward from this account.
+    func send(_ message: OutgoingMessage) async throws
 }
 
 extension MailProvider {
@@ -34,7 +36,7 @@ public enum BodyError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .messageNotFound: "The message no longer exists."
-        case .noProvider: "This account can't download messages."
+        case .noProvider: "This account isn't connected to its server."
         }
     }
 }
@@ -102,7 +104,8 @@ public actor SyncEngine {
         guard let message = try database.message(id: messageId) else { throw BodyError.messageNotFound }
         guard let provider = providers[message.accountId] else { throw BodyError.noProvider }
         let remote = try await provider.fetchBody(remoteId: message.remoteId)
-        let body = MessageBody(messageId: messageId, html: remote.html, text: remote.text)
+        let body = MessageBody(messageId: messageId, html: remote.html, text: remote.text, to: remote.to, cc: remote.cc,
+                               internetMessageId: remote.internetMessageId, referencesHeader: remote.referencesHeader)
         try database.save(body)
         return body
     }
@@ -116,5 +119,10 @@ public actor SyncEngine {
             guard let provider = providers[accountId] else { continue }
             try await provider.perform(action, remoteIds: group.map(\.remoteId))
         }
+    }
+
+    public func send(_ message: OutgoingMessage, accountId: String) async throws {
+        guard let provider = providers[accountId] else { throw BodyError.noProvider }
+        try await provider.send(message)
     }
 }

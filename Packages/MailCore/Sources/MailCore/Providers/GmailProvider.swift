@@ -144,12 +144,29 @@ public struct GmailProvider: MailProvider {
         }
     }
 
+    // MARK: Send
+
+    public func send(_ message: OutgoingMessage) async throws {
+        var json: [String: Any] = ["raw": Self.base64URLEncode(Data(MIMEMessage.plainText(message).utf8))]
+        if message.kind != .new, message.kind != .forward, let threadId = message.threadId { json["threadId"] = threadId }
+        try await client.send("POST", Self.url("messages/send"), json: json)
+    }
+
+    static func base64URLEncode(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
     // MARK: Body
 
     public func fetchBody(remoteId: String) async throws -> RemoteBody {
         let message: GmailFullMessage = try await client.get(Self.url("messages/\(remoteId)", [URLQueryItem(name: "format", value: "full")]))
         var body = RemoteBody()
         guard let payload = message.payload else { return body }
+        body.to = EmailAddress.list(payload.header("To") ?? "")
+        body.cc = EmailAddress.list(payload.header("Cc") ?? "")
+        body.internetMessageId = payload.header("Message-ID")
+        body.referencesHeader = payload.header("References")
         for part in payload.textParts() {
             let isHTML = part.mimeType?.lowercased() == "text/html"
             guard isHTML ? body.html == nil : body.text == nil else { continue }
@@ -333,6 +350,29 @@ struct GmailFullMessage: Decodable {
 }
 
 public enum EmailAddress {
+    /// Addresses in a header such as `Ana <ana@x.ro>, "Pop, Ion" <ion@x.ro>`. Commas inside quotes or <> don't split.
+    public static func list(_ header: String) -> [String] {
+        var items: [String] = []
+        var current = ""
+        var inQuotes = false
+        var inAngle = false
+        for character in header {
+            switch character {
+            case "\"": inQuotes.toggle()
+            case "<" where !inQuotes: inAngle = true
+            case ">" where !inQuotes: inAngle = false
+            case "," where !inQuotes && !inAngle:
+                items.append(current)
+                current = ""
+                continue
+            default: break
+            }
+            current.append(character)
+        }
+        items.append(current)
+        return items.map { parse($0).address }.filter { !$0.isEmpty }
+    }
+
     /// Splits `"Ana Pop" <ana@example.com>` into name and address. A bare address is its own name.
     public static func parse(_ raw: String) -> (name: String, address: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)

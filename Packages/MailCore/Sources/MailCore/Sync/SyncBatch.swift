@@ -56,10 +56,19 @@ public enum MessageAction: Sendable, Hashable {
 public struct RemoteBody: Sendable, Hashable {
     public var html: String?
     public var text: String?
+    public var to: [String]
+    public var cc: [String]
+    public var internetMessageId: String?
+    public var referencesHeader: String?
 
-    public init(html: String? = nil, text: String? = nil) {
+    public init(html: String? = nil, text: String? = nil, to: [String] = [], cc: [String] = [],
+                internetMessageId: String? = nil, referencesHeader: String? = nil) {
         self.html = html
         self.text = text
+        self.to = to
+        self.cc = cc
+        self.internetMessageId = internetMessageId
+        self.referencesHeader = referencesHeader
     }
 }
 

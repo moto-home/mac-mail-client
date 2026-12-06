@@ -193,4 +193,32 @@ func jsonBody(_ request: URLRequest?) throws -> NSDictionary {
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body.html == #"<img src="data:image/png;base64,AQID">"#)
     }
+
+    @Test func headersForRepliesComeWithTheBody() async throws {
+        http.on("/messages/m1", query: "format=full", """
+        {"id":"m1","payload":{"mimeType":"text/plain","headers":[
+          {"name":"To","value":"\\"Pop, Ion\\" <ion@x.ro>, ana@x.ro"},{"name":"Cc","value":"Dan <dan@x.ro>"},
+          {"name":"Message-ID","value":"<abc@mail>"},{"name":"References","value":"<root@mail>"}],
+          "body":{"data":"\(Self.b64url("Hi"))"}}}
+        """)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.to == ["ion@x.ro", "ana@x.ro"])
+        #expect(body.cc == ["dan@x.ro"])
+        #expect(body.internetMessageId == "<abc@mail>")
+        #expect(body.referencesHeader == "<root@mail>")
+        #expect(body.text == "Hi")
+    }
+
+    @Test func sendPostsRawMessageInItsThread() async throws {
+        http.on("/messages/send", "{}")
+        let reply = OutgoingMessage(kind: .reply, to: ["ana@x.ro"], subject: "Re: Hi", text: "Ok", threadId: "t1",
+                                    inReplyTo: "<abc@mail>")
+        try await provider.send(reply)
+        let json = try jsonBody(http.requests.last)
+        #expect(json["threadId"] as? String == "t1")
+        let raw = try #require(json["raw"] as? String)
+        let mime = String(decoding: try #require(GmailProvider.base64URLDecode(raw)), as: UTF8.self)
+        #expect(mime.contains("To: ana@x.ro\r\n"))
+        #expect(mime.contains("In-Reply-To: <abc@mail>\r\n"))
+    }
 }
