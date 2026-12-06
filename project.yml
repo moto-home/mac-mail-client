@@ -1,0 +1,48 @@
+name: MailClient
+options:
+  bundleIdPrefix: io.github.moto-home
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  MailCore:
+    path: Packages/MailCore
+configFiles:
+  Debug: Config/App.xcconfig
+  Release: Config/App.xcconfig
+targets:
+  MailClient:
+    type: application
+    platform: macOS
+    sources:
+      - App/Sources
+    dependencies:
+      - package: MailCore
+    info:
+      path: App/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Mail Client
+        LSApplicationCategoryType: public.app-category.productivity
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
+        MicrosoftClientID: $(MICROSOFT_CLIENT_ID)
+    entitlements:
+      path: App/Resources/MailClient.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.moto-home.MailClient
+        PRODUCT_NAME: Mail Client
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  MailClient:
+    build:
+      targets:
+        MailClient: all
+    test:
+      gatherCoverageData: false
