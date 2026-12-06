@@ -113,12 +113,20 @@ public struct GraphProvider: MailProvider {
 extension GraphProvider {
     public func fetchBody(remoteId: String) async throws -> RemoteBody {
         var components = URLComponents(url: Self.base.appendingPathComponent("messages/\(remoteId)"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "$select", value: "body")]
+        components.queryItems = [URLQueryItem(name: "$select", value: "body,toRecipients,ccRecipients,internetMessageId")]
         let message: GraphBodyMessage = try await client.get(components.url!, headers: ["Prefer": "outlook.body-content-type=\"html\""])
-        guard let body = message.body, let content = body.content else { return RemoteBody() }
-        guard body.contentType?.lowercased() == "html" else { return RemoteBody(text: content) }
-        guard InlineImages.references(in: content) else { return RemoteBody(html: content) }
-        return RemoteBody(html: InlineImages.embed(try await inlineImages(remoteId: remoteId), in: content))
+        var result = RemoteBody(to: (message.toRecipients ?? []).compactMap(\.emailAddress?.address),
+                                cc: (message.ccRecipients ?? []).compactMap(\.emailAddress?.address),
+                                internetMessageId: message.internetMessageId)
+        guard let body = message.body, let content = body.content else { return result }
+        if body.contentType?.lowercased() != "html" {
+            result.text = content
+        } else if InlineImages.references(in: content) {
+            result.html = InlineImages.embed(try await inlineImages(remoteId: remoteId), in: content)
+        } else {
+            result.html = content
+        }
+        return result
     }
 
     /// Inline file attachments. The list gives only sizes; each picture is then fetched with its bytes.
@@ -171,6 +179,37 @@ extension GraphProvider {
 struct GraphBodyMessage: Decodable {
     struct Body: Decodable { let contentType: String?; let content: String? }
     let body: Body?
+    let toRecipients: [GraphMessage.Recipient]?
+    let ccRecipients: [GraphMessage.Recipient]?
+    let internetMessageId: String?
+}
+
+// MARK: - Send
+
+extension GraphProvider {
+    /// New messages go through sendMail; replies and forwards through the original message,
+    /// so Exchange threads them and adds the quoted original itself.
+    public func send(_ message: OutgoingMessage) async throws {
+        func recipients(_ addresses: [String]) -> [[String: Any]] {
+            addresses.map { ["emailAddress": ["address": $0]] }
+        }
+        var fields: [String: Any] = [
+            "toRecipients": recipients(message.to),
+            "ccRecipients": recipients(message.cc),
+            "bccRecipients": recipients(message.bcc)
+        ]
+        if message.kind == .new || message.originalRemoteId == nil {
+            fields["subject"] = message.subject
+            fields["body"] = ["contentType": "Text", "content": message.text]
+            try await client.send("POST", Self.base.appendingPathComponent("sendMail"),
+                                  json: ["message": fields, "saveToSentItems": true])
+            return
+        }
+        fields["subject"] = message.subject
+        let action = message.kind == .forward ? "forward" : "reply"
+        let url = Self.base.appendingPathComponent("messages/\(message.originalRemoteId!)/\(action)")
+        try await client.send("POST", url, json: ["message": fields, "comment": message.text])
+    }
 }
 
 // MARK: - Graph JSON

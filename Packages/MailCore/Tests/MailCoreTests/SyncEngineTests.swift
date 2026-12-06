@@ -25,6 +25,10 @@ struct FakeProvider: MailProvider {
     func perform(_ action: MessageAction, remoteIds: [String]) async throws {
         if fails { throw Failure() }
     }
+
+    func send(_ message: OutgoingMessage) async throws {
+        if fails { throw Failure() }
+    }
 }
 
 @Suite struct SyncEngineTests {
@@ -82,6 +86,7 @@ struct FakeProvider: MailProvider {
             }
             func fetchBody(remoteId: String) async throws -> RemoteBody { RemoteBody() }
             func perform(_ action: MessageAction, remoteIds: [String]) async throws {}
+            func send(_ message: OutgoingMessage) async throws {}
         }
         let db = try makeDatabase()
         let engine = SyncEngine(database: db)

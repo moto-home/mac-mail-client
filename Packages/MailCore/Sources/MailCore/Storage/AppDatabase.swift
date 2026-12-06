@@ -88,6 +88,16 @@ public struct AppDatabase: Sendable {
             // Bodies stored before inline pictures were embedded: download them again on next open.
             try db.execute(sql: "DELETE FROM messageBody WHERE html LIKE '%cid:%'")
         }
+        migrator.registerMigration("v4") { db in
+            try db.alter(table: "messageBody") { t in
+                t.add(column: "to", .text).notNull().defaults(to: "[]")
+                t.add(column: "cc", .text).notNull().defaults(to: "[]")
+                t.add(column: "internetMessageId", .text)
+                t.add(column: "referencesHeader", .text)
+            }
+            // Stored bodies lack the headers replies need: download them again on next open.
+            try db.execute(sql: "DELETE FROM messageBody")
+        }
         return migrator
     }
 }

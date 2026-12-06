@@ -109,7 +109,7 @@ import Testing
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body == RemoteBody(html: "<p>Salut</p>"))
         #expect(http.requests.last?.value(forHTTPHeaderField: "Prefer") == #"outlook.body-content-type="html""#)
-        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body")
+        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body,toRecipients,ccRecipients,internetMessageId")
     }
 
     @Test func plainTextBodyStaysText() async throws {
@@ -141,5 +141,22 @@ import Testing
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body.html == #"<img src="data:image/png;base64,AQID">"#)
         #expect(!http.requests.contains { $0.url?.path.hasSuffix("/attachments/A2") == true })
+    }
+
+    @Test func newMessageUsesSendMailAndReplyUsesTheOriginal() async throws {
+        http.on("/sendMail", "")
+        http.on("/messages/m1/reply", "")
+        try await provider.send(OutgoingMessage(to: ["ana@x.ro"], subject: "Salut", text: "Text"))
+        var json = try jsonBody(http.requests.last)
+        #expect(json["saveToSentItems"] as? Bool == true)
+        #expect((json["message"] as? NSDictionary)?["subject"] as? String == "Salut")
+
+        try await provider.send(OutgoingMessage(kind: .replyAll, to: ["ana@x.ro"], cc: ["dan@x.ro"], subject: "Re: Salut",
+                                                text: "Ok", originalRemoteId: "m1", quoted: "> old"))
+        #expect(http.requests.last?.url?.path.hasSuffix("/messages/m1/reply") == true)
+        json = try jsonBody(http.requests.last)
+        #expect(json["comment"] as? String == "Ok")
+        let cc = (json["message"] as? NSDictionary)?["ccRecipients"] as? [NSDictionary]
+        #expect(cc == [["emailAddress": ["address": "dan@x.ro"]]])
     }
 }
