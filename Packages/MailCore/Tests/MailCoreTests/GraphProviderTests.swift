@@ -109,7 +109,7 @@ import Testing
         let body = try await provider.fetchBody(remoteId: "m1")
         #expect(body == RemoteBody(html: "<p>Salut</p>"))
         #expect(http.requests.last?.value(forHTTPHeaderField: "Prefer") == #"outlook.body-content-type="html""#)
-        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body")
+        #expect(http.requests.last?.url?.query?.removingPercentEncoding == "$select=body,toRecipients,ccRecipients,internetMessageId")
     }
 
     @Test func plainTextBodyStaysText() async throws {
