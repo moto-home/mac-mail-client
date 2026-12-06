@@ -1,0 +1,171 @@
+import Foundation
+
+/// Microsoft Graph adapter. Syncs the well-known folders with one delta query each;
+/// the cursor is a JSON map of folder id to its saved `@odata.deltaLink`.
+public struct GraphProvider: MailProvider {
+    public struct Options: Sendable {
+        /// First sync only takes messages received in this window.
+        public var initialDays = 90
+        public var pageSize = 100
+        public init() {}
+    }
+
+    let client: AuthorizedJSONClient
+    let options: Options
+    let now: @Sendable () -> Date
+    static let base = URL(string: "https://graph.microsoft.com/v1.0/me/")!
+    static let select = "subject,from,receivedDateTime,bodyPreview,isRead,flag,hasAttachments,conversationId,parentFolderId"
+
+    /// Graph well-known folder names and the role each one plays here.
+    static let wellKnown: [(name: String, role: FolderRole)] = [
+        ("inbox", .inbox), ("sentitems", .sent), ("drafts", .drafts),
+        ("archive", .archive), ("deleteditems", .trash), ("junkemail", .spam)
+    ]
+
+    public init(client: AuthorizedJSONClient, options: Options = Options(), now: @escaping @Sendable () -> Date = { Date() }) {
+        self.client = client
+        self.options = options
+        self.now = now
+    }
+
+    // MARK: Folders
+
+    public func fetchFolders() async throws -> [RemoteFolder] {
+        var folders: [RemoteFolder] = []
+        for (name, role) in Self.wellKnown {
+            do {
+                let folder: GraphFolder = try await client.get(Self.base.appendingPathComponent("mailFolders/\(name)"))
+                folders.append(RemoteFolder(remoteId: folder.id, name: folder.displayName, role: role))
+            } catch let error as HTTPStatusError where error.status == 404 {
+                continue // e.g. no Archive folder on some mailboxes
+            }
+        }
+        return folders
+    }
+
+    // MARK: Changes
+
+    public func fetchChanges(since cursor: String?) async throws -> SyncBatch {
+        let folders = try await fetchFolders()
+        var links = cursor.flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
+        var upserted: [String: RemoteMessage] = [:]
+        var removed = Set<String>()
+
+        for folder in folders {
+            var url = links[folder.remoteId].flatMap(URL.init(string:)) ?? initialDeltaURL(folderId: folder.remoteId)
+            while true {
+                let page: DeltaPage
+                do {
+                    page = try await client.get(url, headers: ["Prefer": "odata.maxpagesize=\(options.pageSize)"])
+                } catch let error as HTTPStatusError where error.status == 410 && links[folder.remoteId] != nil {
+                    // Delta token expired: start this folder over.
+                    links[folder.remoteId] = nil
+                    url = initialDeltaURL(folderId: folder.remoteId)
+                    continue
+                }
+                for item in page.value {
+                    if item.removed != nil {
+                        removed.insert(item.id)
+                    } else if let message = try await complete(item, folderId: folder.remoteId) {
+                        upserted[message.remoteId] = message
+                    }
+                }
+                if let next = page.nextLink.flatMap(URL.init(string:)) {
+                    url = next
+                } else {
+                    if let delta = page.deltaLink { links[folder.remoteId] = delta }
+                    break
+                }
+            }
+        }
+        // A move shows as a removal from one folder and an addition to another.
+        removed.subtract(upserted.keys)
+        let newCursor = String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
+        return SyncBatch(upserted: Array(upserted.values), deletedRemoteIds: removed.sorted(), newCursor: newCursor)
+    }
+
+    func initialDeltaURL(folderId: String) -> URL {
+        let since = now().addingTimeInterval(-Double(options.initialDays) * 86_400)
+        var components = URLComponents(url: Self.base.appendingPathComponent("mailFolders/\(folderId)/messages/delta"),
+                                       resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "$select", value: Self.select),
+            URLQueryItem(name: "$filter", value: "receivedDateTime ge \(since.ISO8601Format())")
+        ]
+        return components.url!
+    }
+
+    /// Delta updates can carry only changed properties; fetch the whole message when the date is missing.
+    func complete(_ item: GraphMessage, folderId: String) async throws -> RemoteMessage? {
+        if item.receivedDateTime != nil { return item.remote(defaultFolderId: folderId) }
+        var components = URLComponents(url: Self.base.appendingPathComponent("messages/\(item.id)"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "$select", value: Self.select)]
+        do {
+            let full: GraphMessage = try await client.get(components.url!)
+            return full.remote(defaultFolderId: folderId)
+        } catch let error as HTTPStatusError where error.status == 404 {
+            return nil
+        }
+    }
+}
+
+// MARK: - Graph JSON
+
+struct GraphFolder: Decodable {
+    let id: String
+    let displayName: String
+}
+
+struct DeltaPage: Decodable {
+    let value: [GraphMessage]
+    let nextLink: String?
+    let deltaLink: String?
+
+    enum CodingKeys: String, CodingKey {
+        case value
+        case nextLink = "@odata.nextLink"
+        case deltaLink = "@odata.deltaLink"
+    }
+}
+
+struct GraphMessage: Decodable {
+    struct Address: Decodable { let name: String?; let address: String? }
+    struct Recipient: Decodable { let emailAddress: Address? }
+    struct Flag: Decodable { let flagStatus: String? }
+    struct Removed: Decodable { let reason: String? }
+
+    let id: String
+    let subject: String?
+    let bodyPreview: String?
+    let receivedDateTime: String?
+    let isRead: Bool?
+    let hasAttachments: Bool?
+    let conversationId: String?
+    let parentFolderId: String?
+    let from: Recipient?
+    let flag: Flag?
+    let removed: Removed?
+
+    enum CodingKeys: String, CodingKey {
+        case id, subject, bodyPreview, receivedDateTime, isRead, hasAttachments, conversationId, parentFolderId, from, flag
+        case removed = "@removed"
+    }
+
+    func remote(defaultFolderId: String) -> RemoteMessage {
+        let address = from?.emailAddress?.address ?? ""
+        let name = from?.emailAddress?.name.flatMap { $0.isEmpty ? nil : $0 } ?? address
+        return RemoteMessage(
+            remoteId: id,
+            threadId: conversationId,
+            folderRemoteIds: [parentFolderId ?? defaultFolderId],
+            subject: subject ?? "",
+            fromName: name,
+            fromAddress: address,
+            date: receivedDateTime.flatMap { try? Date($0, strategy: .iso8601) } ?? Date(timeIntervalSince1970: 0),
+            snippet: bodyPreview ?? "",
+            isRead: isRead ?? false,
+            isFlagged: flag?.flagStatus == "flagged",
+            hasAttachments: hasAttachments ?? false
+        )
+    }
+}
