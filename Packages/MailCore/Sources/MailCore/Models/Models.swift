@@ -95,3 +95,16 @@ struct MessageFolder: Codable, Sendable, FetchableRecord, PersistableRecord {
     var messageId: String
     var folderId: String
 }
+
+/// A message's content, fetched when the message is first opened and kept until the message is deleted.
+public struct MessageBody: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
+    public var messageId: String
+    public var html: String?
+    public var text: String?
+
+    public init(messageId: String, html: String?, text: String?) {
+        self.messageId = messageId
+        self.html = html
+        self.text = text
+    }
+}

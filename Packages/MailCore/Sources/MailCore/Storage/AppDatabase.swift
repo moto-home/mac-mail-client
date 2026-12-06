@@ -77,6 +77,13 @@ public struct AppDatabase: Sendable {
                 END;
                 """)
         }
+        migrator.registerMigration("v2") { db in
+            try db.create(table: "messageBody") { t in
+                t.primaryKey("messageId", .text).references("message", onDelete: .cascade)
+                t.column("html", .text)
+                t.column("text", .text)
+            }
+        }
         return migrator
     }
 }
@@ -100,6 +107,10 @@ extension AppDatabase {
                 try Folder(accountId: accountId, remoteId: f.remoteId, name: f.name, role: f.role).save(db)
             }
         }
+    }
+
+    public func save(_ body: MessageBody) throws {
+        try writer.write { db in try body.save(db) }
     }
 
     /// Applies one batch and stores its cursor atomically: a crash never leaves a cursor ahead of the data.
@@ -164,6 +175,14 @@ extension AppDatabase {
 
     public func folders(accountId: String) throws -> [Folder] {
         try writer.read { db in try Folder.filter(Column("accountId") == accountId).fetchAll(db) }
+    }
+
+    public func message(id: String) throws -> Message? {
+        try writer.read { db in try Message.fetchOne(db, key: id) }
+    }
+
+    public func body(messageId: String) throws -> MessageBody? {
+        try writer.read { db in try MessageBody.fetchOne(db, key: messageId) }
     }
 
     public func messages(_ query: MessageQuery) throws -> [Message] {

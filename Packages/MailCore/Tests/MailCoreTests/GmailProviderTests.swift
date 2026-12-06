@@ -121,4 +121,37 @@ final class FakeHTTP: HTTPClient, @unchecked Sendable {
         #expect(try db.messages(MessageQuery(role: .inbox, search: "weekend")).map(\.remoteId) == ["m1"])
         #expect(try db.account(id: "a1")?.syncCursor == "7")
     }
+
+    static func b64url(_ text: String, encoding: String.Encoding = .utf8) -> String {
+        text.data(using: encoding)!.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    @Test func bodyWalksTheMimeTreeAndSkipsAttachments() async throws {
+        let html = Self.b64url("<p>Bună ziua ?></p>")
+        let text = Self.b64url("Mulțumesc", encoding: .windowsCP1250)
+        let file = Self.b64url("<p>not this</p>")
+        http.on("/messages/m1", query: "format=full", """
+        {"id":"m1","payload":{"mimeType":"multipart/mixed","parts":[
+          {"mimeType":"multipart/alternative","parts":[
+            {"mimeType":"text/plain","headers":[{"name":"Content-Type","value":"text/plain; charset=\\"windows-1250\\""}],"body":{"data":"\(text)"}},
+            {"mimeType":"text/html","body":{"data":"\(html)"}}
+          ]},
+          {"mimeType":"text/html","filename":"page.html","body":{"data":"\(file)"}}
+        ]}}
+        """)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.html == "<p>Bună ziua ?></p>")
+        #expect(body.text == "Mulțumesc")
+    }
+
+    @Test func largeBodyPartIsFetchedSeparately() async throws {
+        http.on("/messages/m1", query: "format=full", """
+        {"id":"m1","payload":{"mimeType":"text/html","body":{"attachmentId":"A1"}}}
+        """)
+        http.on("/messages/m1/attachments/A1", #"{"data":"\#(Self.b64url("<b>big</b>"))"}"#)
+        let body = try await provider.fetchBody(remoteId: "m1")
+        #expect(body.html == "<b>big</b>")
+        #expect(body.text == nil)
+    }
 }

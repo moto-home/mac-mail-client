@@ -124,6 +124,46 @@ public struct GmailProvider: MailProvider {
         return (messages, missing)
     }
 
+    // MARK: Body
+
+    public func fetchBody(remoteId: String) async throws -> RemoteBody {
+        let message: GmailFullMessage = try await client.get(Self.url("messages/\(remoteId)", [URLQueryItem(name: "format", value: "full")]))
+        var body = RemoteBody()
+        guard let payload = message.payload else { return body }
+        for part in payload.textParts() {
+            let isHTML = part.mimeType?.lowercased() == "text/html"
+            guard isHTML ? body.html == nil : body.text == nil else { continue }
+            var data = part.body?.data
+            if data == nil, let attachmentId = part.body?.attachmentId {
+                // Large parts are not inlined; Gmail serves them like attachments.
+                let attachment: GmailFullMessage.Body = try await client.get(Self.url("messages/\(remoteId)/attachments/\(attachmentId)"))
+                data = attachment.data
+            }
+            guard let decoded = data.flatMap(Self.base64URLDecode) else { continue }
+            let text = Self.decode(decoded, charset: part.charset)
+            if isHTML { body.html = text } else { body.text = text }
+        }
+        return body
+    }
+
+    static func base64URLDecode(_ string: String) -> Data? {
+        var base64 = string.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        return Data(base64Encoded: base64)
+    }
+
+    /// Decodes text in its declared charset, falling back to UTF-8 (with replacement characters) when unknown.
+    static func decode(_ data: Data, charset: String?) -> String {
+        if let charset {
+            let cf = CFStringConvertIANACharSetNameToEncoding(charset as CFString)
+            if cf != kCFStringEncodingInvalidId,
+               let text = String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cf))) {
+                return text
+            }
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     // MARK: URLs
 
     static func url(_ path: String, _ query: [URLQueryItem] = []) -> URL {
@@ -208,6 +248,40 @@ struct GmailMessage: Decodable {
         [("&#39;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")]
             .reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
+}
+
+/// `format=full` message: a MIME tree with base64url bodies.
+struct GmailFullMessage: Decodable {
+    struct Body: Decodable { let data: String?; let attachmentId: String? }
+    struct Part: Decodable {
+        let mimeType: String?
+        let filename: String?
+        let headers: [GmailMessage.Header]?
+        let body: Body?
+        let parts: [Part]?
+
+        /// text/html and text/plain parts in document order, leaving out attached files.
+        func textParts() -> [Part] {
+            if let parts { return parts.flatMap { $0.textParts() } }
+            let type = mimeType?.lowercased()
+            guard type == "text/html" || type == "text/plain", (filename ?? "").isEmpty else { return [] }
+            return [self]
+        }
+
+        /// The `charset` parameter of Content-Type, e.g. `windows-1250`.
+        var charset: String? {
+            guard let contentType = headers?.first(where: { $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame })?.value
+            else { return nil }
+            for parameter in contentType.split(separator: ";").dropFirst() {
+                let pair = parameter.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if pair.count == 2, pair[0].lowercased() == "charset" {
+                    return pair[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                }
+            }
+            return nil
+        }
+    }
+    let payload: Part?
 }
 
 public enum EmailAddress {

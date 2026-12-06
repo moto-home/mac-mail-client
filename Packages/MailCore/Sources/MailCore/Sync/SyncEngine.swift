@@ -7,6 +7,8 @@ public protocol MailProvider: Sendable {
     /// Changes since `cursor` (nil: first, full sync), handed over in one or more batches.
     /// Each batch is stored before the next is fetched, so mail appears while a long sync runs.
     func fetchChanges(since cursor: String?, deliver: @Sendable (SyncBatch) async throws -> Void) async throws
+    /// The full content of one message.
+    func fetchBody(remoteId: String) async throws -> RemoteBody
 }
 
 extension MailProvider {
@@ -21,6 +23,18 @@ extension MailProvider {
 actor BatchCollector {
     private(set) var batch = SyncBatch()
     func add(_ next: SyncBatch) { batch.merge(next) }
+}
+
+public enum BodyError: LocalizedError, Equatable {
+    case messageNotFound
+    case noProvider
+
+    public var errorDescription: String? {
+        switch self {
+        case .messageNotFound: "The message no longer exists."
+        case .noProvider: "This account can't download messages."
+        }
+    }
 }
 
 public enum SyncStatus: Sendable, Equatable {
@@ -78,5 +92,16 @@ public actor SyncEngine {
             Self.log.error("Sync failed for account \(accountId, privacy: .public): \(String(describing: error), privacy: .public)")
             status[accountId] = .failed(String(describing: error))
         }
+    }
+
+    /// The message's content: from the database when stored, otherwise downloaded once and stored.
+    public func body(messageId: String) async throws -> MessageBody {
+        if let stored = try database.body(messageId: messageId) { return stored }
+        guard let message = try database.message(id: messageId) else { throw BodyError.messageNotFound }
+        guard let provider = providers[message.accountId] else { throw BodyError.noProvider }
+        let remote = try await provider.fetchBody(remoteId: message.remoteId)
+        let body = MessageBody(messageId: messageId, html: remote.html, text: remote.text)
+        try database.save(body)
+        return body
     }
 }
