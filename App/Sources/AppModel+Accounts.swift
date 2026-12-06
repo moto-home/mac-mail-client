@@ -52,7 +52,11 @@ extension AppModel {
             guard let oauth = try? oauthProvider(for: .gmail) else { return nil }
             let tokens = TokenManager(client: OAuthClient(provider: oauth), store: tokenStore, accountId: account.id)
             return GmailProvider(client: AuthorizedJSONClient(http: URLSession.shared, token: { try await tokens.accessToken() }))
-        case .microsoft365, .imap:
+        case .microsoft365:
+            guard let oauth = try? oauthProvider(for: .microsoft365) else { return nil }
+            let tokens = TokenManager(client: OAuthClient(provider: oauth), store: tokenStore, accountId: account.id)
+            return GraphProvider(client: AuthorizedJSONClient(http: URLSession.shared, token: { try await tokens.accessToken() }))
+        case .imap:
             return nil
         }
     }

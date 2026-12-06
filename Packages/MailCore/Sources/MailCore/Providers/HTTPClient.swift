@@ -30,8 +30,9 @@ public struct AuthorizedJSONClient: Sendable {
         self.token = token
     }
 
-    public func get<T: Decodable>(_ url: URL, as type: T.Type = T.self) async throws -> T {
+    public func get<T: Decodable>(_ url: URL, as type: T.Type = T.self, headers: [String: String] = [:]) async throws -> T {
         var request = URLRequest(url: url)
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
         let (data, response) = try await http.send(request)
         guard (200..<300).contains(response.statusCode) else {
