@@ -1,0 +1,216 @@
+import Foundation
+import GRDB
+
+/// Local store. Only the sync engine writes; the UI reads and observes.
+public struct AppDatabase: Sendable {
+    public let writer: any DatabaseWriter
+
+    public init(_ writer: any DatabaseWriter) throws {
+        self.writer = writer
+        try Self.migrator.migrate(writer)
+    }
+
+    /// On-disk database in Application Support, WAL mode so reads never wait for writes.
+    public static func onDisk(directory: URL) throws -> AppDatabase {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let pool = try DatabasePool(path: directory.appendingPathComponent("mail.sqlite").path)
+        return try AppDatabase(pool)
+    }
+
+    public static func inMemory() throws -> AppDatabase {
+        try AppDatabase(DatabaseQueue())
+    }
+
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.create(table: "account") { t in
+                t.primaryKey("id", .text)
+                t.column("kind", .text).notNull()
+                t.column("email", .text).notNull()
+                t.column("displayName", .text).notNull()
+                t.column("syncCursor", .text)
+            }
+            try db.create(table: "folder") { t in
+                t.primaryKey("id", .text)
+                t.belongsTo("account", onDelete: .cascade).notNull()
+                t.column("remoteId", .text).notNull()
+                t.column("name", .text).notNull()
+                t.column("role", .text).notNull()
+            }
+            try db.create(table: "message") { t in
+                t.primaryKey("id", .text)
+                t.belongsTo("account", onDelete: .cascade).notNull()
+                t.column("remoteId", .text).notNull()
+                t.column("threadId", .text)
+                t.column("subject", .text).notNull()
+                t.column("fromName", .text).notNull()
+                t.column("fromAddress", .text).notNull()
+                t.column("date", .datetime).notNull().indexed()
+                t.column("snippet", .text).notNull()
+                t.column("isRead", .boolean).notNull()
+                t.column("isFlagged", .boolean).notNull()
+                t.column("hasAttachments", .boolean).notNull()
+            }
+            try db.create(table: "messageFolder") { t in
+                t.belongsTo("message", onDelete: .cascade).notNull()
+                t.belongsTo("folder", onDelete: .cascade).notNull()
+                t.primaryKey(["messageId", "folderId"])
+            }
+            // Full-text index kept in step with `message` by triggers.
+            try db.execute(sql: """
+                CREATE VIRTUAL TABLE messageSearch USING fts5(
+                    messageId UNINDEXED, subject, sender, snippet,
+                    tokenize = 'unicode61 remove_diacritics 2'
+                );
+                CREATE TRIGGER message_ai AFTER INSERT ON message BEGIN
+                    INSERT INTO messageSearch(messageId, subject, sender, snippet)
+                    VALUES (new.id, new.subject, new.fromName || ' ' || new.fromAddress, new.snippet);
+                END;
+                CREATE TRIGGER message_ad AFTER DELETE ON message BEGIN
+                    DELETE FROM messageSearch WHERE messageId = old.id;
+                END;
+                CREATE TRIGGER message_au AFTER UPDATE OF subject, fromName, fromAddress, snippet ON message BEGIN
+                    DELETE FROM messageSearch WHERE messageId = old.id;
+                    INSERT INTO messageSearch(messageId, subject, sender, snippet)
+                    VALUES (new.id, new.subject, new.fromName || ' ' || new.fromAddress, new.snippet);
+                END;
+                """)
+        }
+        return migrator
+    }
+}
+
+// MARK: - Writes (sync engine)
+
+extension AppDatabase {
+    public func save(_ account: Account) throws {
+        try writer.write { db in try account.save(db) }
+    }
+
+    public func deleteAccount(id: String) throws {
+        _ = try writer.write { db in try Account.deleteOne(db, key: id) }
+    }
+
+    public func replaceFolders(_ folders: [RemoteFolder], accountId: String) throws {
+        try writer.write { db in
+            let keep = Set(folders.map { Folder.localId(accountId: accountId, remoteId: $0.remoteId) })
+            try Folder.filter(Column("accountId") == accountId && !keep.contains(Column("id"))).deleteAll(db)
+            for f in folders {
+                try Folder(accountId: accountId, remoteId: f.remoteId, name: f.name, role: f.role).save(db)
+            }
+        }
+    }
+
+    /// Applies one batch and stores its cursor atomically: a crash never leaves a cursor ahead of the data.
+    public func apply(_ batch: SyncBatch, accountId: String) throws {
+        try writer.write { db in
+            for remote in batch.upserted {
+                let message = Message(accountId: accountId, remoteId: remote.remoteId, threadId: remote.threadId,
+                                      subject: remote.subject, fromName: remote.fromName, fromAddress: remote.fromAddress,
+                                      date: remote.date, snippet: remote.snippet, isRead: remote.isRead,
+                                      isFlagged: remote.isFlagged, hasAttachments: remote.hasAttachments)
+                try message.save(db)
+                try MessageFolder.filter(Column("messageId") == message.id).deleteAll(db)
+                for folderRemoteId in remote.folderRemoteIds {
+                    let folderId = Folder.localId(accountId: accountId, remoteId: folderRemoteId)
+                    guard try Folder.exists(db, key: folderId) else { continue }
+                    try MessageFolder(messageId: message.id, folderId: folderId).insert(db)
+                }
+            }
+            let deletedIds = batch.deletedRemoteIds.map { Message.localId(accountId: accountId, remoteId: $0) }
+            try Message.deleteAll(db, keys: deletedIds)
+            if let cursor = batch.newCursor {
+                try db.execute(sql: "UPDATE account SET syncCursor = ? WHERE id = ?", arguments: [cursor, accountId])
+            }
+        }
+    }
+}
+
+// MARK: - Reads (UI)
+
+public struct MessageQuery: Sendable, Hashable {
+    public var accountId: String?
+    public var role: FolderRole?
+    public var flaggedOnly: Bool
+    public var search: String
+    public var limit: Int
+
+    public init(accountId: String? = nil, role: FolderRole? = .inbox, flaggedOnly: Bool = false, search: String = "", limit: Int = 500) {
+        self.accountId = accountId
+        self.role = role
+        self.flaggedOnly = flaggedOnly
+        self.search = search
+        self.limit = limit
+    }
+}
+
+extension AppDatabase {
+    public func accounts() throws -> [Account] {
+        try writer.read { db in try Account.order(Column("email")).fetchAll(db) }
+    }
+
+    public func account(id: String) throws -> Account? {
+        try writer.read { db in try Account.fetchOne(db, key: id) }
+    }
+
+    public func folders(accountId: String) throws -> [Folder] {
+        try writer.read { db in try Folder.filter(Column("accountId") == accountId).fetchAll(db) }
+    }
+
+    public func messages(_ query: MessageQuery) throws -> [Message] {
+        try writer.read { db in try Self.fetchMessages(db, query) }
+    }
+
+    public static func fetchMessages(_ db: Database, _ query: MessageQuery) throws -> [Message] {
+        var sql = "SELECT DISTINCT message.* FROM message"
+        var conditions: [String] = []
+        var arguments: StatementArguments = []
+        if let role = query.role {
+            sql += " JOIN messageFolder ON messageFolder.messageId = message.id JOIN folder ON folder.id = messageFolder.folderId"
+            conditions.append("folder.role = ?")
+            _ = arguments.append(contentsOf: [role.rawValue])
+        }
+        if let accountId = query.accountId {
+            conditions.append("message.accountId = ?")
+            _ = arguments.append(contentsOf: [accountId])
+        }
+        if query.flaggedOnly {
+            conditions.append("message.isFlagged = 1")
+        }
+        if let pattern = Self.ftsPrefixPattern(query.search) {
+            conditions.append("message.id IN (SELECT messageId FROM messageSearch WHERE messageSearch MATCH ?)")
+            _ = arguments.append(contentsOf: [pattern])
+        }
+        if !conditions.isEmpty { sql += " WHERE " + conditions.joined(separator: " AND ") }
+        sql += " ORDER BY message.date DESC LIMIT ?"
+        _ = arguments.append(contentsOf: [query.limit])
+        return try Message.fetchAll(db, sql: sql, arguments: arguments)
+    }
+
+    /// `foo bar` becomes `"foo"* "bar"*`: every word must match as a prefix. Quotes keep user input literal.
+    static func ftsPrefixPattern(_ text: String) -> String? {
+        let words = text.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation })
+        guard !words.isEmpty else { return nil }
+        return words.map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"*" }.joined(separator: " ")
+    }
+
+    public func unreadCount(role: FolderRole, accountId: String?) throws -> Int {
+        try writer.read { db in try Self.fetchUnreadCount(db, role: role, accountId: accountId) }
+    }
+
+    static func fetchUnreadCount(_ db: Database, role: FolderRole, accountId: String?) throws -> Int {
+            var sql = """
+                SELECT COUNT(DISTINCT message.id) FROM message
+                JOIN messageFolder ON messageFolder.messageId = message.id
+                JOIN folder ON folder.id = messageFolder.folderId
+                WHERE folder.role = ? AND message.isRead = 0
+                """
+            var arguments: StatementArguments = [role.rawValue]
+            if let accountId {
+                sql += " AND message.accountId = ?"
+                _ = arguments.append(contentsOf: [accountId])
+            }
+            return try Int.fetchOne(db, sql: sql, arguments: arguments) ?? 0
+    }
+}

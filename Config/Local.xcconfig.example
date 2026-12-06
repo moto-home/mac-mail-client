@@ -1,0 +1,7 @@
+// Copy to Config/Local.xcconfig and fill in. See docs/SETUP.md.
+// Google: OAuth client of type "iOS" (works for macOS), e.g. 1234-abcd.apps.googleusercontent.com
+GOOGLE_CLIENT_ID =
+// Microsoft Entra: Application (client) ID, a GUID
+MICROSOFT_CLIENT_ID =
+// Optional: your Apple developer team, for signing
+// DEVELOPMENT_TEAM =
